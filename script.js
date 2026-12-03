@@ -38,14 +38,15 @@ const BADGE_CLASS = {
 // A request is "open" until a verifier approves it. Rejected requests stay open.
 const OPEN_STATUSES = ["needs_replacement", "awaiting_verification", "rejected"];
 
-const ROLE_LABELS = { user: "Facility user", staff: "Maintenance staff", verifier: "Verifier" };
+const ROLE_LABELS = { user: "Facility user", staff: "Maintenance staff", verifier: "Verifier", admin: "Administrator" };
 
 const PAGES = {
   dashboard:    { title: "Dashboard", description: "Overview of purifier maintenance across all facilities." },
   purifiers:    { title: "Purifiers", description: "Every registered purifier and its current status." },
   requests:     { title: "Replacement Requests", description: "Report an empty bottle and record replacements." },
   verification: { title: "Verification", description: "Check completed replacements and approve or reject them." },
-  history:      { title: "History & Reports", description: "Completed and rejected requests with maintenance statistics." }
+  history:      { title: "History & Reports", description: "Completed and rejected requests with maintenance statistics." },
+  users:        { title: "Users", description: "See everyone with an account and change their role." }
 };
 
 // Everything shown on screen comes from this one object (loaded from Supabase)
@@ -239,6 +240,10 @@ async function insertPurifier(fields) {
   return check(await db.from("purifiers").insert(fields).select().single());
 }
 
+async function updateProfileRole(profileId, role) {
+  return check(await db.from("profiles").update({ role }).eq("id", profileId).select().single());
+}
+
 /* ---------- 4. Small helpers ---------- */
 const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -296,8 +301,9 @@ const getOpenRequestForPurifier = purifierId =>
   state.requests.find(r => r.purifier_id === purifierId && isOpen(r));
 
 // Simulated permissions (real enforcement comes with Supabase later)
-const canReplace = () => currentUser().role === "staff";
-const canVerify = () => currentUser().role === "verifier";
+const hasRole = (...roles) => Boolean(currentUser()) && roles.includes(currentUser().role);
+const canReplace = () => hasRole("staff", "admin");
+const canVerify = () => hasRole("verifier", "admin");
 
 function requireRole(isAllowed, message) {
   if (!isAllowed) showToast(message, "error");
@@ -420,6 +426,7 @@ function renderAll() {
   renderRequestList();
   renderVerification();
   renderHistory();
+  renderUsers();
 }
 
 function renderCurrentUser() {
@@ -430,6 +437,11 @@ function renderCurrentUser() {
   $("#header-user-name").textContent = user.full_name;
   $("#header-user-role").textContent = ROLE_LABELS[user.role];
   $("#request-reporter-name").textContent = user.full_name;
+
+  // The Users page is for admins only
+  const isAdmin = user.role === "admin";
+  $("#nav-users").hidden = !isAdmin;
+  if (!isAdmin && $("#page-users").classList.contains("active")) showPage("dashboard");
 }
 
 // Notification counts in the sidebar and the bell icon
@@ -490,12 +502,12 @@ function renderPurifiers() {
 
   $("#purifier-table-body").innerHTML = matches.map(p => `
     <tr>
-      <td class="id-cell">${esc(p.id)}</td>
-      <td>${esc(p.name)}</td>
-      <td>${esc(p.facility)}</td>
-      <td>${esc(p.location)}</td>
-      <td>${badge(p.status)}</td>
-      <td>${formatDate(p.last_replacement_at)}</td>
+      <td class="id-cell" data-label="ID">${esc(p.id)}</td>
+      <td data-label="Name">${esc(p.name)}</td>
+      <td data-label="Facility">${esc(p.facility)}</td>
+      <td data-label="Location">${esc(p.location)}</td>
+      <td data-label="Status">${badge(p.status)}</td>
+      <td data-label="Last replacement">${formatDate(p.last_replacement_at)}</td>
       <td class="row-actions">
         ${p.status === "ready" ? `<button class="btn btn-secondary btn-sm" data-action="report-for" data-id="${p.id}">Report</button>` : ""}
         <button class="btn btn-secondary btn-sm" data-action="view-purifier" data-id="${p.id}">View</button>
@@ -532,10 +544,10 @@ function renderVerification() {
   const banner = $("#verification-role-banner");
   if (canVerify()) {
     banner.className = "role-banner is-allowed";
-    banner.innerHTML = `${icon("shield")}<span>You are signed in as a verifier and can approve or reject replacements.</span>`;
+    banner.innerHTML = `${icon("shield")}<span>You can approve or reject replacements, except ones you performed yourself.</span>`;
   } else {
     banner.className = "role-banner is-blocked";
-    banner.innerHTML = `${icon("info")}<span>Only verifiers can approve or reject. You are signed in as ${esc(ROLE_LABELS[currentUser().role])}.</span>`;
+    banner.innerHTML = `${icon("info")}<span>Only verifiers and administrators can approve or reject. You are signed in as ${esc(ROLE_LABELS[currentUser().role])}.</span>`;
   }
 
   const waiting = state.requests
@@ -603,27 +615,79 @@ function renderHistory() {
     const p = getPurifier(r.purifier_id);
     return `
       <tr>
-        <td class="id-cell">${esc(r.id)}</td>
-        <td>${esc(p.name)}<span class="cell-sub">${esc(p.id)} · ${esc(p.facility)}, ${esc(p.location)}</span></td>
-        <td>${esc(profileName(r.reported_by))}</td>
-        <td>${esc(profileName(r.replaced_by))}</td>
-        <td>${esc(profileName(r.verified_by))}</td>
-        <td>${formatDateTime(r.reported_at)}</td>
-        <td>${formatDateTime(r.replaced_at)}</td>
-        <td>${formatDateTime(r.verified_at)}</td>
-        <td>${badge(r.status)}</td>
+        <td class="id-cell" data-label="Request">${esc(r.id)}</td>
+        <td data-label="Purifier"><div>${esc(p.name)}<span class="cell-sub">${esc(p.id)} · ${esc(p.facility)}, ${esc(p.location)}</span></div></td>
+        <td data-label="Reporter">${esc(profileName(r.reported_by))}</td>
+        <td data-label="Replaced by">${esc(profileName(r.replaced_by))}</td>
+        <td data-label="Verifier">${esc(profileName(r.verified_by))}</td>
+        <td data-label="Reported">${formatDateTime(r.reported_at)}</td>
+        <td data-label="Replaced">${formatDateTime(r.replaced_at)}</td>
+        <td data-label="Verified">${formatDateTime(r.verified_at)}</td>
+        <td data-label="Status">${badge(r.status)}</td>
       </tr>`;
   }).join("");
   $("#history-empty").hidden = records.length > 0;
 }
 
+// Users page (admins only): everyone with an account and a dropdown to change their role
+function renderUsers() {
+  const body = $("#users-table-body");
+  if (!hasRole("admin")) { body.innerHTML = ""; return; }
+
+  body.innerHTML = [...state.profiles]
+    .sort((a, b) => a.full_name.localeCompare(b.full_name))
+    .map(profile => {
+      const isSelf = profile.id === currentUserId;
+      const options = Object.entries(ROLE_LABELS)
+        .map(([value, label]) => `<option value="${value}" ${profile.role === value ? "selected" : ""}>${label}</option>`)
+        .join("");
+      return `
+        <tr>
+          <td data-label="Name"><div>${esc(profile.full_name)}${isSelf ? '<span class="cell-sub">This is you</span>' : ""}</div></td>
+          <td data-label="Email">${esc(profile.email || "—")}</td>
+          <td data-label="Role">
+            <select class="role-select" data-user-id="${profile.id}" aria-label="Role for ${esc(profile.full_name)}"
+              ${isSelf ? 'disabled title="You can’t change your own role"' : ""}>${options}</select>
+          </td>
+          <td data-label="Joined">${formatDate(profile.created_at)}</td>
+        </tr>`;
+    }).join("");
+}
+
+// Asks for confirmation, then saves the new role
+function handleRoleChange(event) {
+  const select = event.target.closest(".role-select");
+  if (!select) return;
+  const profile = state.profiles.find(p => p.id === select.dataset.userId);
+  const newRole = select.value;
+
+  openDialog({
+    title: "Change role",
+    body: `<p>Change <strong>${esc(profile.full_name)}</strong> from ${ROLE_LABELS[profile.role]} to <strong>${ROLE_LABELS[newRole]}</strong>?</p>
+           <p class="list-item-meta">The change applies the next time their screen refreshes.</p>`,
+    confirmText: "Change role",
+    async onConfirm() {
+      await updateProfileRole(profile.id, newRole);
+      await refreshData();
+      showToast(`${profile.full_name} is now ${ROLE_LABELS[newRole]}.`);
+    }
+  });
+}
+
 /* ---------- 8. Request actions ---------- */
 
 // Who may do what (the database enforces this too; these checks give friendly messages)
-const canAddPurifier = () => ["staff", "verifier"].includes(currentUser().role);
+const canAddPurifier = () => hasRole("staff", "verifier", "admin");
 
 function roleMessage(action) {
   return `Only ${action} can do this. You are signed in as ${ROLE_LABELS[currentUser().role]}.`;
+}
+
+// A person may not verify a replacement they performed themselves
+function isOwnReplacement(request) {
+  const isOwn = request.replaced_by === currentUserId;
+  if (isOwn) showToast("You can’t verify a replacement you performed. Ask another verifier.", "error");
+  return isOwn;
 }
 
 function openReportForm(purifierId) {
@@ -667,7 +731,7 @@ async function handleRequestSubmit(event) {
 }
 
 function openMarkReplaced(requestId) {
-  if (!requireRole(currentUser().role === "staff", roleMessage("maintenance staff"))) return;
+  if (!requireRole(canReplace(), roleMessage("maintenance staff and administrators"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
 
@@ -700,9 +764,10 @@ function openMarkReplaced(requestId) {
 
 /* ---------- 9. Verification actions ---------- */
 function openApprove(requestId) {
-  if (!requireRole(currentUser().role === "verifier", roleMessage("verifiers"))) return;
+  if (!requireRole(canVerify(), roleMessage("verifiers and administrators"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
+  if (isOwnReplacement(request)) return;
 
   openDialog({
     title: "Approve replacement",
@@ -724,9 +789,10 @@ function openApprove(requestId) {
 }
 
 function openReject(requestId) {
-  if (!requireRole(currentUser().role === "verifier", roleMessage("verifiers"))) return;
+  if (!requireRole(canVerify(), roleMessage("verifiers and administrators"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
+  if (isOwnReplacement(request)) return;
 
   openDialog({
     title: "Reject replacement",
@@ -837,6 +903,7 @@ function openNotifications() {
 
 /* ---------- 11. Navigation ---------- */
 function showPage(pageName) {
+  if (pageName === "users" && !hasRole("admin")) pageName = "dashboard";
   document.querySelectorAll(".page").forEach(page => page.classList.toggle("active", page.id === `page-${pageName}`));
   document.querySelectorAll(".nav-link").forEach(link => link.classList.toggle("active", link.dataset.page === pageName));
   $("#page-title").textContent = PAGES[pageName].title;
@@ -912,7 +979,7 @@ function bindEvents() {
   $("#notification-btn").addEventListener("click", openNotifications);
   $("#sign-out-btn").addEventListener("click", signOut);
   $("#add-purifier-btn").addEventListener("click", () => {
-    if (requireRole(canAddPurifier(), roleMessage("maintenance staff and verifiers"))) openAddPurifier();
+    if (requireRole(canAddPurifier(), roleMessage("maintenance staff, verifiers and administrators"))) openAddPurifier();
   });
 
   // Live search and filters
@@ -923,6 +990,11 @@ function bindEvents() {
   ["#history-from", "#history-to", "#history-facility", "#history-purifier", "#history-status"]
     .forEach(sel => $(sel).addEventListener("change", renderHistory));
   $("#history-clear").addEventListener("click", clearHistoryFilters);
+
+  // Users page: role dropdowns. Closing the dialog redraws the table, which resets
+  // a dropdown whose change was cancelled.
+  $("#users-table-body").addEventListener("change", handleRoleChange);
+  $("#app-dialog").addEventListener("close", renderUsers);
 
   // Request form
   $("#request-form").addEventListener("submit", handleRequestSubmit);

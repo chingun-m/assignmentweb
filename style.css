@@ -470,3 +470,85 @@ tbody tr:hover { background: #f9fbfd; }
   color: var(--blue); font-weight: 600;
 }
 .link-btn:hover { text-decoration: underline; }
+
+/* =========================================================
+   9. Users page and mobile improvements
+   ========================================================= */
+html { -webkit-text-size-adjust: 100%; }
+body { overflow-x: clip; }                 /* safety net: never scroll sideways */
+
+/* Grid children must be allowed to shrink, or long text (e.g. the purifier
+   dropdown) pushes the page wider than the screen */
+.two-col > *, .dashboard-grid > *, .verification-list > * { min-width: 0; }
+select { max-width: 100%; }
+.verification-list { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); }
+
+/* Users page */
+.role-help { margin-bottom: 16px; }
+.role-help ul { margin: 10px 0 0; padding-left: 18px; color: var(--muted); }
+.role-help li + li { margin-top: 4px; }
+.role-help strong { color: var(--text); }
+.role-select { width: auto; min-width: 180px; }
+
+/* Tablet / phone: slide-in menu uses the full screen height */
+@media (max-width: 900px) {
+  .sidebar { width: min(280px, 86vw); height: 100vh; height: 100dvh; overflow-y: auto; }
+}
+
+/* Phone and small tablet: tables turn into stacked cards (one card per row).
+   Each cell shows its column name from its data-label attribute. */
+@media (max-width: 700px) {
+  .table-stack, .table-stack tbody { display: block; }
+  .table-stack thead { display: none; }
+  .table-wide { min-width: 0; }
+  .table-stack tr { display: block; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  .table-stack tbody tr:last-child { border-bottom: 0; }
+  .table-stack tbody tr:hover { background: none; }
+  .table-stack td {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 6px 0; border: 0; white-space: normal; text-align: right;
+  }
+  .table-stack td[data-label]::before {
+    content: attr(data-label);
+    flex-shrink: 0; text-align: left;
+    font-size: 12px; font-weight: 600; color: var(--muted);
+  }
+  .table-stack td.row-actions { justify-content: flex-end; gap: 8px; padding-top: 10px; }
+  .table-stack td.id-cell { font-size: 15px; }
+  .role-select { min-width: 0; width: 100%; max-width: 200px; }
+}
+
+/* Phone */
+@media (max-width: 600px) {
+  /* 16px stops iPhones from zooming in when you tap a field */
+  input, select, textarea { font-size: 16px; }
+
+  h1 { font-size: 18px; }
+  .topbar-title p { display: none; }
+  .topbar-actions { gap: 10px; }
+  .icon-btn { width: 44px; height: 44px; }
+
+  .card { padding: 16px; }
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 40px; }
+
+  /* Compact statistic cards, two per row */
+  .stats-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .stats-grid-3 { grid-template-columns: 1fr; }
+  .stat-card { padding: 14px; gap: 10px; }
+  .stat-icon { width: 36px; height: 36px; }
+  .stat-value { font-size: 22px; }
+
+  .quick-actions .btn { flex: 1 1 100%; }
+  .toolbar .btn, .toolbar-wrap > * { width: 100%; }
+
+  /* Request rows: details on top, badge and button underneath */
+  .list-item { flex-direction: column; align-items: flex-start; }
+  .list-item-side { flex-direction: row; flex-wrap: wrap; align-items: center; }
+
+  .verify-grid { grid-template-columns: 90px 1fr; }
+  .dialog { width: calc(100vw - 24px); max-height: 90vh; }
+  .dialog-actions .btn { flex: 1; }
+  .auth-card { padding: 24px; }
+  .toast-stack { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+}

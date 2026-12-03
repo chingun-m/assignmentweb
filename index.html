@@ -32,6 +32,7 @@
     <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.48 12H2"/></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
   </svg>
 
@@ -110,6 +111,10 @@
         </button>
         <button class="nav-link" data-page="history">
           <svg class="icon"><use href="#i-history"></use></svg><span>History &amp; Reports</span>
+        </button>
+        <!-- Only visible to admins (script.js shows or hides it) -->
+        <button class="nav-link" data-page="users" id="nav-users" hidden>
+          <svg class="icon"><use href="#i-users"></use></svg><span>Users</span>
         </button>
       </nav>
 
@@ -209,7 +214,7 @@
 
           <div class="card table-card">
             <div class="table-wrap">
-              <table>
+              <table class="table-stack">
                 <thead>
                   <tr>
                     <th>ID</th><th>Name</th><th>Facility</th><th>Location</th>
@@ -293,7 +298,7 @@
 
           <div class="card table-card">
             <div class="table-wrap">
-              <table class="table-wide">
+              <table class="table-wide table-stack">
                 <thead>
                   <tr>
                     <th>Request</th><th>Purifier</th><th>Reporter</th><th>Replaced by</th>
@@ -304,6 +309,29 @@
               </table>
             </div>
             <div class="empty" id="history-empty" hidden>No completed or rejected requests match these filters.</div>
+          </div>
+        </section>
+
+        <!-- ---------- Page 6: Users (admin only) ---------- -->
+        <section class="page" id="page-users">
+          <div class="card role-help">
+            <h2>What each role can do</h2>
+            <ul>
+              <li><strong>Facility user</strong> reports purifiers that need a new bottle.</li>
+              <li><strong>Maintenance staff</strong> also records bottle replacements and can add purifiers.</li>
+              <li><strong>Verifier</strong> also approves or rejects replacements (never their own) and can add purifiers.</li>
+              <li><strong>Administrator</strong> can do all of the above and change roles on this page.</li>
+            </ul>
+          </div>
+          <div class="card table-card">
+            <div class="table-wrap">
+              <table class="table-stack">
+                <thead>
+                  <tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th></tr>
+                </thead>
+                <tbody id="users-table-body"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 
