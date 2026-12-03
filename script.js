@@ -1,24 +1,25 @@
 "use strict";
 
 /* =========================================================
-   AquaTrack – script.js
+   AquaTrack – script.js (Supabase version)
    Sections:
-   1 Constants          5 Dialog & toast        9 Verification actions
-   2 Sample data        6 Rendering helpers     10 Purifier actions
-   3 Data access layer  7 Page renderers        11 Navigation
-   4 Small helpers      8 Request actions       12 Events & start-up
+   1 Constants           5 Dialog & toast        9 Verification actions
+   2 Authentication      6 Rendering helpers     10 Purifier actions
+   3 Data access layer   7 Page renderers        11 Navigation
+   4 Small helpers       8 Request actions       12 Events & start-up
 
-   SUPABASE LATER: only section 3 (loadData / saveData / resetData)
-   talks to storage. Replace those with Supabase calls and the rest of
-   the app keeps working with the same PURIFIER / REPLACEMENT_REQUEST /
-   PROFILES shaped objects.
+   Needs: supabase-config.js (loaded first) which provides `db`
+   and `supabaseConfigured`. The database rules live in schema.sql.
+
+   How data flows now:
+   - loadData() reads all tables from Supabase into `state`.
+   - Actions send ONE change to Supabase, then call refreshData().
+   - The database triggers update the purifier status and activity
+     feed, so refreshData() brings back the correct, final result.
    ========================================================= */
 
 /* ---------- 1. Constants ---------- */
-const STORAGE_KEY = "aquatrack_data_v1";
-const USER_KEY = "aquatrack_current_user";
 const URGENT_AFTER_HOURS = 24;       // open requests older than this are highlighted
-const DEFAULT_USER_ID = "u2";
 
 const STATUS_LABELS = {
   ready: "Ready to use",
@@ -47,146 +48,195 @@ const PAGES = {
   history:      { title: "History & Reports", description: "Completed and rejected requests with maintenance statistics." }
 };
 
-// The whole app's data lives in this one object (mirrors the future database tables)
+// Everything shown on screen comes from this one object (loaded from Supabase)
 let state = { profiles: [], purifiers: [], requests: [], activity: [] };
-let currentUserId = DEFAULT_USER_ID;
+let currentUserId = null;      // id of the signed-in user (matches profiles.id)
+let activeUserId = null;       // the user whose app session is running (prevents double start-up)
+let authMode = "signin";       // login screen mode: "signin" or "signup"
 let dialogConfirmHandler = null;
 
-/* ---------- 2. Sample data ---------- */
+/* ---------- 2. Authentication ---------- */
 
-// Returns an ISO timestamp for "h hours before now" so sample data always looks recent
-function hoursAgo(h) {
-  return new Date(Date.now() - h * 3600000).toISOString();
+// Shows exactly one of the three top-level screens
+function showScreen(name) {            // "loading" | "auth" | "app"
+  $("#loading-screen").hidden = name !== "loading";
+  $("#auth-screen").hidden = name !== "auth";
+  $("#app").hidden = name !== "app";
 }
 
-// Builds the next ID, e.g. makeNextId("REQ-", requests, 0, 1001) -> "REQ-1011"
-function makeNextId(prefix, list, pad, start) {
-  const numbers = list.map(item => parseInt(item.id.slice(prefix.length), 10));
-  const max = numbers.length ? Math.max(...numbers) : start - 1;
-  return prefix + String(max + 1).padStart(pad, "0");
+function setAuthMessage(text, type = "error") {
+  const message = $("#auth-message");
+  message.textContent = text;
+  message.classList.toggle("info", type === "info");
 }
 
-function makeActivity(at, tone, text, requestId) {
-  return { id: "ACT-" + Math.random().toString(36).slice(2, 8), at, tone, text, request_id: requestId };
+// Switches the login card between "Sign in" and "Create account"
+function setAuthMode(mode) {
+  authMode = mode;
+  const signingUp = mode === "signup";
+  $("#auth-title").textContent = signingUp ? "Create account" : "Sign in";
+  $("#auth-subtitle").textContent = signingUp
+    ? "Create an account to report and track purifier problems."
+    : "Sign in to manage water purifier maintenance.";
+  $("#auth-submit").textContent = signingUp ? "Create account" : "Sign in";
+  $("#auth-switch-text").textContent = signingUp ? "Already have an account?" : "New to AquaTrack?";
+  $("#auth-switch-btn").textContent = signingUp ? "Sign in" : "Create an account";
+  $("#auth-name-field").hidden = !signingUp;
+  $("#auth-password").autocomplete = signingUp ? "new-password" : "current-password";
+  setAuthMessage("");
 }
 
-function createSeedData() {
-  const profiles = [
-    { id: "u1", full_name: "Dana Whitfield", role: "user" },
-    { id: "u2", full_name: "Marcus Lee", role: "staff" },
-    { id: "u3", full_name: "Priya Nair", role: "staff" },
-    { id: "u4", full_name: "Helen Ortiz", role: "verifier" }
-  ];
-
-  // [id, name, facility, location, status, days since last replacement]
-  const purifiers = [
-    ["PUR-001", "Library Purifier",        "Westbrook High School",  "Library, ground floor",       "ready", 40],
-    ["PUR-002", "Hallway Purifier",        "Westbrook High School",  "Second-floor hallway",        "needs_replacement", 21],
-    ["PUR-003", "Reception Purifier",      "Riverside Sports Center", "Main reception",             "ready", 30],
-    ["PUR-004", "Gym Entrance Purifier",   "Riverside Sports Center", "Gym entrance",               "awaiting_verification", 18],
-    ["PUR-005", "Counter Purifier",        "Pixel Point Internet Cafe", "Front counter",            "needs_replacement", 25],
-    ["PUR-006", "Gaming Zone Purifier",    "Pixel Point Internet Cafe", "Gaming zone, back wall",   "ready", 15],
-    ["PUR-007", "Break Room Purifier",     "Harbor Office Park",     "Third-floor break room",      "awaiting_verification", 20],
-    ["PUR-008", "Cafeteria Purifier",      "Westbrook High School",  "Cafeteria, east wall",        "ready", 12],
-    ["PUR-009", "Lobby Purifier",          "Harbor Office Park",     "Ground-floor lobby",          "needs_replacement", 28],
-    ["PUR-010", "Staff Room Purifier",     "Westbrook High School",  "Staff room",                  "ready", 9]
-  ].map(([id, name, facility, location, status, days]) => ({
-    id, name, facility, location, status, last_replacement_at: hoursAgo(days * 24)
-  }));
-
-  const requests = [];
-  const nextId = () => makeNextId("REQ-", requests, 0, 1001);
-  const blank = { replaced_by: null, replaced_at: null, replacement_notes: null,
-                  verified_by: null, verified_at: null, verification_notes: null };
-
-  // Finished requests (these also set the purifier's last replacement date)
-  function addCompleted(purifierId, reporter, daysAgo, hoursToReplace, hoursToVerify, replacer, description) {
-    const replacedH = daysAgo * 24 - hoursToReplace;
-    const verifiedH = replacedH - hoursToVerify;
-    requests.push({
-      id: nextId(), purifier_id: purifierId, reported_by: reporter,
-      reported_at: hoursAgo(daysAgo * 24), description, status: "verified",
-      replaced_by: replacer, replaced_at: hoursAgo(replacedH),
-      replacement_notes: "New bottle fitted and tap tested.",
-      verified_by: "u4", verified_at: hoursAgo(verifiedH), verification_notes: "Checked on site."
-    });
-    purifiers.find(p => p.id === purifierId).last_replacement_at = hoursAgo(replacedH);
-  }
-  addCompleted("PUR-001", "u1", 12, 3, 2, "u2", "Bottle empty during exam week.");
-  addCompleted("PUR-003", "u1", 9, 5, 4, "u3", "Water stopped flowing at reception.");
-  addCompleted("PUR-006", "u1", 6, 2, 3, "u2", "Bottle nearly empty.");
-  addCompleted("PUR-008", "u1", 4, 8, 1, "u3", "Cafeteria queue complained about no water.");
-  addCompleted("PUR-010", "u1", 2, 4, 6, "u2", "");
-
-  // Outstanding requests in different stages
-  requests.push({ id: nextId(), purifier_id: "PUR-002", reported_by: "u1", reported_at: hoursAgo(30),
-    description: "Hallway purifier is dispensing slowly. Bottle looks almost empty.",
-    status: "needs_replacement", ...blank });
-  requests.push({ id: nextId(), purifier_id: "PUR-004", reported_by: "u1", reported_at: hoursAgo(6),
-    description: "Bottle empty before the evening league games.",
-    status: "awaiting_verification", ...blank,
-    replaced_by: "u3", replaced_at: hoursAgo(2), replacement_notes: "Fitted a new 19 L bottle and flushed the tap." });
-  requests.push({ id: nextId(), purifier_id: "PUR-005", reported_by: "u1", reported_at: hoursAgo(2),
-    description: "Customers say the counter purifier is empty.",
-    status: "needs_replacement", ...blank });
-  requests.push({ id: nextId(), purifier_id: "PUR-007", reported_by: "u1", reported_at: hoursAgo(10),
-    description: "", status: "awaiting_verification", ...blank,
-    replaced_by: "u2", replaced_at: hoursAgo(1), replacement_notes: "Swapped bottle, cleaned the drip tray." });
-  requests.push({ id: nextId(), purifier_id: "PUR-009", reported_by: "u1", reported_at: hoursAgo(28),
-    description: "Lobby purifier has no water.", status: "rejected", ...blank,
-    replaced_by: "u3", replaced_at: hoursAgo(20),
-    replacement_notes: "Replaced with a new bottle.",
-    verified_by: "u4", verified_at: hoursAgo(18),
-    verification_notes: "Bottle seal was not pierced, so no water flows. Please refit." });
-
-  // Build the activity feed from the requests above
-  const personName = id => profiles.find(p => p.id === id).full_name;
-  const purifierLabel = id => { const p = purifiers.find(x => x.id === id); return `${p.id} (${p.name})`; };
-  const activity = [];
-  requests.forEach(r => {
-    activity.push(makeActivity(r.reported_at, "amber", `${personName(r.reported_by)} reported ${purifierLabel(r.purifier_id)} as needing a new bottle`, r.id));
-    if (r.replaced_at) activity.push(makeActivity(r.replaced_at, "blue", `${personName(r.replaced_by)} replaced the bottle on ${purifierLabel(r.purifier_id)}`, r.id));
-    if (r.status === "verified") activity.push(makeActivity(r.verified_at, "green", `${personName(r.verified_by)} approved the replacement on ${purifierLabel(r.purifier_id)}`, r.id));
-    if (r.status === "rejected") activity.push(makeActivity(r.verified_at, "red", `${personName(r.verified_by)} rejected the replacement on ${purifierLabel(r.purifier_id)}`, r.id));
-  });
-  activity.sort((a, b) => new Date(b.at) - new Date(a.at));
-
-  return { profiles, purifiers, requests, activity };
+// Turns Supabase's technical messages into plain English
+function friendlyAuthError(error) {
+  const text = (error.message || "").toLowerCase();
+  if (text.includes("invalid login")) return "Email or password is incorrect.";
+  if (text.includes("already registered")) return "An account with this email already exists. Try signing in.";
+  if (text.includes("not confirmed")) return "Please confirm your email first. Check your inbox for the link.";
+  if (text.includes("rate limit")) return "Too many attempts. Please wait a minute and try again.";
+  if (text.includes("at least")) return "Password must be at least 6 characters.";
+  return error.message || "Something went wrong. Please try again.";
 }
 
-/* ---------- 3. Data access layer (swap for Supabase later) ---------- */
-function loadData() {
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  const name = $("#auth-name").value.trim();
+  const email = $("#auth-email").value.trim();
+  const password = $("#auth-password").value;
+  const signingUp = authMode === "signup";
+
+  // Basic checks before we contact the server
+  if (signingUp && !name) return setAuthMessage("Enter your full name.");
+  if (!email.includes("@")) return setAuthMessage("Enter a valid email address.");
+  if (password.length < 6) return setAuthMessage("Password must be at least 6 characters.");
+
+  setAuthMessage("");
+  const button = $("#auth-submit");
+  button.disabled = true;
+  button.textContent = "Please wait…";
+
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw);
-      if (saved && Array.isArray(saved.purifiers) && Array.isArray(saved.requests)) return saved;
+    if (signingUp) {
+      // full_name is picked up by the database trigger that creates the profile
+      const { data, error } = await db.auth.signUp({ email, password, options: { data: { full_name: name } } });
+      if (error) throw error;
+      if (!data.session) {
+        // Email confirmation is switched on in Supabase, so they must confirm first
+        setAuthMode("signin");
+        setAuthMessage("Account created. Check your email to confirm it, then sign in.", "info");
+      }
+      // If a session came back, onAuthStateChange (section 12) signs them in automatically
+    } else {
+      const { error } = await db.auth.signInWithPassword({ email, password });
+      if (error) throw error;
     }
   } catch (error) {
-    console.warn("Could not read saved data, using sample data.", error);
+    setAuthMessage(friendlyAuthError(error));
+  } finally {
+    button.disabled = false;
+    button.textContent = authMode === "signup" ? "Create account" : "Sign in";
   }
-  return null;
 }
 
-function saveData() {
+async function signOut() {
+  await db.auth.signOut();
+  showSignedOut();
+}
+
+// Called when a user is signed in (page load with saved session, or fresh login)
+async function startApp(user) {
+  if (activeUserId === user.id) return;     // already running for this user
+  activeUserId = user.id;
+  currentUserId = user.id;
+  showScreen("loading");
+
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    localStorage.setItem(USER_KEY, currentUserId);
+    await loadData();
   } catch (error) {
-    console.warn("Could not save data.", error);
+    activeUserId = null;
+    await db.auth.signOut();
+    showScreen("auth");
+    setAuthMessage(`Could not load data: ${friendlyDbError(error)} Did you run schema.sql?`);
+    return;
+  }
+
+  if (!currentUser()) {
+    // Signed in, but no profile row exists (the sign-up trigger from schema.sql is missing)
+    activeUserId = null;
+    await db.auth.signOut();
+    showScreen("auth");
+    setAuthMessage("Your profile was not found. Check that schema.sql ran completely.");
+    return;
+  }
+
+  showScreen("app");
+  showPage("dashboard");
+  renderAll();
+}
+
+function showSignedOut() {
+  activeUserId = null;
+  currentUserId = null;
+  state = { profiles: [], purifiers: [], requests: [], activity: [] };
+  $("#auth-password").value = "";
+  showScreen("auth");
+}
+
+/* ---------- 3. Data access layer (all Supabase queries live here) ---------- */
+
+// Supabase returns { data, error }. This throws the error so callers can use try/catch.
+function check(result) {
+  if (result.error) throw result.error;
+  return result.data;
+}
+
+function friendlyDbError(error) {
+  if (error.code === "23505") return "That purifier already has an open request.";
+  if (error.code === "42501" || error.code === "PGRST116") {
+    return "That change was not allowed. Your role may not permit it, or someone else already updated it.";
+  }
+  return error.message || "Something went wrong. Please try again.";
+}
+
+// Reads every table into `state`
+async function loadData() {
+  const [profiles, purifiers, requests, activity] = await Promise.all([
+    db.from("profiles").select("*"),
+    db.from("purifiers").select("*").order("id"),
+    db.from("replacement_requests").select("*").order("reported_at", { ascending: false }),
+    db.from("activity").select("*").order("at", { ascending: false }).limit(30)
+  ]);
+  state = {
+    profiles: check(profiles),
+    purifiers: check(purifiers),
+    requests: check(requests),
+    activity: check(activity)
+  };
+}
+
+// Reload from the database and redraw. Used after every change, and on a timer.
+async function refreshData() {
+  try {
+    await loadData();
+    renderAll();
+  } catch (error) {
+    console.warn("Could not refresh data.", error);
   }
 }
 
-function resetData() {
-  state = createSeedData();
-  currentUserId = DEFAULT_USER_ID;
-  commit();
+// One function per kind of change. The database sets ids and statuses.
+async function insertRequest(purifierId, description) {
+  return check(await db.from("replacement_requests")
+    .insert({ purifier_id: purifierId, reported_by: currentUserId, description: description || null })
+    .select().single());
 }
 
-// Save and redraw everything. Call this after any change to `state`.
-function commit() {
-  saveData();
-  renderAll();
+async function updateRequest(requestId, changes) {
+  return check(await db.from("replacement_requests")
+    .update(changes).eq("id", requestId).select().single());
+}
+
+async function insertPurifier(fields) {
+  return check(await db.from("purifiers").insert(fields).select().single());
 }
 
 /* ---------- 4. Small helpers ---------- */
@@ -252,10 +302,6 @@ const canVerify = () => currentUser().role === "verifier";
 function requireRole(isAllowed, message) {
   if (!isAllowed) showToast(message, "error");
   return isAllowed;
-}
-
-function addActivity(tone, text, requestId) {
-  state.activity.unshift(makeActivity(nowIso(), tone, text, requestId));
 }
 
 function badge(status) {
@@ -384,10 +430,6 @@ function renderCurrentUser() {
   $("#header-user-name").textContent = user.full_name;
   $("#header-user-role").textContent = ROLE_LABELS[user.role];
   $("#request-reporter-name").textContent = user.full_name;
-  const switcher = $("#user-switcher");
-  switcher.innerHTML = state.profiles
-    .map(p => `<option value="${p.id}">${esc(p.full_name)} – ${ROLE_LABELS[p.role]}</option>`).join("");
-  switcher.value = currentUserId;
 }
 
 // Notification counts in the sidebar and the bell icon
@@ -493,7 +535,7 @@ function renderVerification() {
     banner.innerHTML = `${icon("shield")}<span>You are signed in as a verifier and can approve or reject replacements.</span>`;
   } else {
     banner.className = "role-banner is-blocked";
-    banner.innerHTML = `${icon("info")}<span>Only verifiers can approve or reject. Use “Switch user” in the sidebar to try the verifier role.</span>`;
+    banner.innerHTML = `${icon("info")}<span>Only verifiers can approve or reject. You are signed in as ${esc(ROLE_LABELS[currentUser().role])}.</span>`;
   }
 
   const waiting = state.requests
@@ -576,6 +618,14 @@ function renderHistory() {
 }
 
 /* ---------- 8. Request actions ---------- */
+
+// Who may do what (the database enforces this too; these checks give friendly messages)
+const canAddPurifier = () => ["staff", "verifier"].includes(currentUser().role);
+
+function roleMessage(action) {
+  return `Only ${action} can do this. You are signed in as ${ROLE_LABELS[currentUser().role]}.`;
+}
+
 function openReportForm(purifierId) {
   showPage("requests");
   const select = $("#request-purifier");
@@ -583,8 +633,9 @@ function openReportForm(purifierId) {
   select.focus();
 }
 
-function handleRequestSubmit(event) {
+async function handleRequestSubmit(event) {
   event.preventDefault();
+  const form = event.target;
   const select = $("#request-purifier");
   const purifier = getPurifier(select.value);
   setFieldError(select, "");
@@ -593,34 +644,30 @@ function handleRequestSubmit(event) {
     setFieldError(select, "Choose the purifier that needs a new bottle.");
     return;
   }
-  // Rule: one open request per purifier
+  // Friendly early check (the database also blocks duplicates)
   const existing = getOpenRequestForPurifier(purifier.id);
   if (existing) {
     setFieldError(select, `${purifier.id} already has an open request (${existing.id}).`);
     return;
   }
 
-  const request = {
-    id: makeNextId("REQ-", state.requests, 0, 1001),
-    purifier_id: purifier.id,
-    reported_by: currentUserId,
-    reported_at: nowIso(),
-    description: $("#request-description").value.trim(),
-    status: "needs_replacement",
-    replaced_by: null, replaced_at: null, replacement_notes: null,
-    verified_by: null, verified_at: null, verification_notes: null
-  };
-  state.requests.push(request);
-  purifier.status = "needs_replacement";   // keep the purifier in sync with its request
-  addActivity("amber", `${currentUser().full_name} reported ${purifier.id} (${purifier.name}) as needing a new bottle`, request.id);
-
-  commit();
-  event.target.reset();
-  showToast(`Request ${request.id} created for ${purifier.name}.`);
+  const button = $("button[type='submit']", form);
+  button.disabled = true;
+  try {
+    const request = await insertRequest(purifier.id, $("#request-description").value.trim());
+    await refreshData();
+    form.reset();
+    showToast(`Request ${request.id} created for ${purifier.name}.`);
+  } catch (error) {
+    showToast(friendlyDbError(error), "error");
+    await refreshData();
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function openMarkReplaced(requestId) {
-  if (!requireRole(canReplace(), "Only maintenance staff can record a replacement. Switch user to try this.")) return;
+  if (!requireRole(currentUser().role === "staff", roleMessage("maintenance staff"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
 
@@ -635,16 +682,17 @@ function openMarkReplaced(requestId) {
         <span class="field-error"></span>
       </div>`,
     confirmText: "Mark as replaced",
-    onConfirm() {
-      request.status = "awaiting_verification";
-      request.replaced_by = currentUserId;
-      request.replaced_at = nowIso();
-      request.replacement_notes = $("#replace-notes").value.trim();
-      // Clear any earlier rejection so the verifier sees a fresh submission
-      request.verified_by = null; request.verified_at = null; request.verification_notes = null;
-      purifier.status = "awaiting_verification";
-      addActivity("blue", `${currentUser().full_name} replaced the bottle on ${purifier.id} (${purifier.name})`, request.id);
-      commit();
+    async onConfirm() {
+      const notes = $("#replace-notes").value.trim();
+      await updateRequest(requestId, {
+        status: "awaiting_verification",
+        replaced_by: currentUserId,
+        replaced_at: nowIso(),
+        replacement_notes: notes || null,
+        // Clear any earlier rejection so the verifier sees a fresh submission
+        verified_by: null, verified_at: null, verification_notes: null
+      });
+      await refreshData();
       showToast(`${purifier.name} is now awaiting verification.`);
     }
   });
@@ -652,7 +700,7 @@ function openMarkReplaced(requestId) {
 
 /* ---------- 9. Verification actions ---------- */
 function openApprove(requestId) {
-  if (!requireRole(canVerify(), "Only verifiers can approve replacements. Switch user to try this.")) return;
+  if (!requireRole(currentUser().role === "verifier", roleMessage("verifiers"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
 
@@ -662,22 +710,21 @@ function openApprove(requestId) {
            <p class="list-item-meta">The purifier will return to Ready to use.</p>`,
     confirmText: "Approve",
     confirmClass: "btn-success",
-    onConfirm() {
-      request.status = "verified";
-      request.verified_by = currentUserId;
-      request.verified_at = nowIso();
-      request.verification_notes = "Approved";
-      purifier.status = "ready";
-      purifier.last_replacement_at = request.replaced_at;
-      addActivity("green", `${currentUser().full_name} approved the replacement on ${purifier.id} (${purifier.name})`, request.id);
-      commit();
+    async onConfirm() {
+      await updateRequest(requestId, {
+        status: "verified",
+        verified_by: currentUserId,
+        verified_at: nowIso(),
+        verification_notes: "Approved"
+      });
+      await refreshData();
       showToast(`${purifier.name} is ready to use.`);
     }
   });
 }
 
 function openReject(requestId) {
-  if (!requireRole(canVerify(), "Only verifiers can reject replacements. Switch user to try this.")) return;
+  if (!requireRole(currentUser().role === "verifier", roleMessage("verifiers"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
 
@@ -692,20 +739,20 @@ function openReject(requestId) {
       </div>`,
     confirmText: "Reject",
     confirmClass: "btn-danger",
-    onConfirm() {
+    async onConfirm() {
       const reasonInput = $("#reject-reason");
       const reason = reasonInput.value.trim();
       if (!reason) {
         setFieldError(reasonInput, "Enter a reason so staff know what to fix.");
         return false;                       // keep the dialog open
       }
-      request.status = "rejected";
-      request.verified_by = currentUserId;
-      request.verified_at = nowIso();
-      request.verification_notes = reason;
-      purifier.status = "needs_replacement"; // back to needing attention
-      addActivity("red", `${currentUser().full_name} rejected the replacement on ${purifier.id} (${purifier.name})`, request.id);
-      commit();
+      await updateRequest(requestId, {
+        status: "rejected",
+        verified_by: currentUserId,
+        verified_at: nowIso(),
+        verification_notes: reason
+      });
+      await refreshData();
       showToast(`Replacement rejected. ${purifier.name} needs attention.`, "error");
     }
   });
@@ -727,7 +774,7 @@ function openAddPurifier() {
       <div class="field"><label for="new-location">Specific location</label>
         <input type="text" id="new-location" placeholder="e.g. Room 204, near the door"><span class="field-error"></span></div>`,
     confirmText: "Add purifier",
-    onConfirm() {
+    async onConfirm() {
       const nameInput = $("#new-name");
       const facilityInput = $("#new-facility");
       const locationInput = $("#new-location");
@@ -751,16 +798,12 @@ function openAddPurifier() {
         return false;
       }
 
-      const purifier = {
-        id: makeNextId("PUR-", state.purifiers, 3, 1),
+      const purifier = await insertPurifier({
         name: nameInput.value.trim(),
         facility: facilityInput.value.trim(),
-        location: locationInput.value.trim(),
-        status: "ready",
-        last_replacement_at: null
-      };
-      state.purifiers.push(purifier);
-      commit();
+        location: locationInput.value.trim()
+      });
+      await refreshData();
       showToast(`${purifier.id} added: ${purifier.name}.`);
     }
   });
@@ -790,19 +833,6 @@ function openNotifications() {
     : `<p><strong>${needsAttention}</strong> purifier(s) need a new bottle.</p>
        <p><strong>${awaiting}</strong> replacement(s) are waiting for verification.</p>`;
   openDialog({ title: "Notifications", body });
-}
-
-function openResetConfirm() {
-  openDialog({
-    title: "Reset sample data",
-    body: "<p>This removes every change you made and restores the original sample data. This cannot be undone.</p>",
-    confirmText: "Reset data",
-    confirmClass: "btn-danger",
-    onConfirm() {
-      resetData();
-      showToast("Sample data restored.");
-    }
-  });
 }
 
 /* ---------- 11. Navigation ---------- */
@@ -838,11 +868,25 @@ function handleActionClick(event) {
   if (actions[element.dataset.action]) actions[element.dataset.action]();
 }
 
-function handleDialogClick(event) {
+// Handles Cancel / Close and the confirm button. Confirm handlers may be async:
+// we disable the button while waiting, and keep the dialog open if the handler
+// returns false (validation failed) or throws (the database refused the change).
+async function handleDialogClick(event) {
   if (event.target.closest("[data-dialog-close]") || event.target === $("#app-dialog")) {
     closeDialog();
-  } else if (event.target.closest("#dialog-confirm") && dialogConfirmHandler) {
-    if (dialogConfirmHandler() !== false) closeDialog();
+    return;
+  }
+  const confirmButton = event.target.closest("#dialog-confirm");
+  if (!confirmButton || !dialogConfirmHandler) return;
+
+  confirmButton.disabled = true;
+  try {
+    const result = await dialogConfirmHandler();
+    if (result === false) confirmButton.disabled = false;
+    else closeDialog();
+  } catch (error) {
+    showToast(friendlyDbError(error), "error");
+    confirmButton.disabled = false;
   }
 }
 
@@ -853,6 +897,11 @@ function clearHistoryFilters() {
 }
 
 function bindEvents() {
+  // Login screen
+  $("#auth-form").addEventListener("submit", handleAuthSubmit);
+  $("#auth-switch-btn").addEventListener("click", () => setAuthMode(authMode === "signin" ? "signup" : "signin"));
+
+  // Main app
   document.querySelectorAll(".nav-link").forEach(link =>
     link.addEventListener("click", () => showPage(link.dataset.page)));
   document.addEventListener("click", handleActionClick);
@@ -861,13 +910,9 @@ function bindEvents() {
   $("#menu-toggle").addEventListener("click", () => setSidebarOpen(true));
   $("#sidebar-backdrop").addEventListener("click", () => setSidebarOpen(false));
   $("#notification-btn").addEventListener("click", openNotifications);
-  $("#reset-data-btn").addEventListener("click", openResetConfirm);
-  $("#add-purifier-btn").addEventListener("click", openAddPurifier);
-
-  $("#user-switcher").addEventListener("change", event => {
-    currentUserId = event.target.value;
-    commit();
-    showToast(`Now using AquaTrack as ${currentUser().full_name}.`);
+  $("#sign-out-btn").addEventListener("click", signOut);
+  $("#add-purifier-btn").addEventListener("click", () => {
+    if (requireRole(canAddPurifier(), roleMessage("maintenance staff and verifiers"))) openAddPurifier();
   });
 
   // Live search and filters
@@ -884,15 +929,39 @@ function bindEvents() {
   $("#request-purifier").addEventListener("change", event => setFieldError(event.target, ""));
 }
 
-function init() {
-  state = loadData() || createSeedData();
-  let savedUser = null;
-  try { savedUser = localStorage.getItem(USER_KEY); } catch (error) { /* storage unavailable */ }
-  currentUserId = getProfile(savedUser) ? savedUser : DEFAULT_USER_ID;
-
+async function init() {
   bindEvents();
-  showPage("dashboard");
-  commit();
+  setAuthMode("signin");
+
+  // Stop early with a clear message if the keys have not been pasted in yet
+  if (!supabaseConfigured) {
+    $("#auth-setup-notice").hidden = false;
+    $("#auth-submit").disabled = true;
+    showScreen("auth");
+    return;
+  }
+
+  // Runs on page load (saved session), sign in and sign out.
+  // setTimeout avoids a known Supabase deadlock when calling the database inside this callback.
+  db.auth.onAuthStateChange((event, session) => {
+    setTimeout(() => {
+      if (session) startApp(session.user);
+      else showSignedOut();
+    }, 0);
+  });
+
+  // Backup check in case the listener above has not fired yet
+  const { data } = await db.auth.getSession();
+  if (data.session) startApp(data.session.user);
+  else showSignedOut();
+
+  // Keep the screen fresh when other people make changes
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && activeUserId) refreshData();
+  });
+  setInterval(() => {
+    if (activeUserId && !document.hidden && !$("#app-dialog").open) refreshData();
+  }, 30000);
 }
 
 init();

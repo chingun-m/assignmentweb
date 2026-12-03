@@ -9,8 +9,8 @@
       lines below (keep the quotation marks).
    ========================================================= */
 
-const SUPABASE_URL = "PASTE_YOUR_PROJECT_URL_HERE";        // e.g. https://abcdxyz.supabase.co
-const SUPABASE_ANON_KEY = "PASTE_YOUR_ANON_PUBLIC_KEY_HERE";
+const SUPABASE_URL = "https://rselarwrpuxekjblhdyy.supabase.co";        // e.g. https://abcdxyz.supabase.co
+const SUPABASE_ANON_KEY = "sb_publishable_bUh5neBOmbVrdX5axuepiA_EpigRSEe";
 
 // True once both values above have been replaced. script.js checks this
 // so it can show a friendly message instead of crashing.
