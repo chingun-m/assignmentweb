@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Нэвтрэх – AquaTrack</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="login">
+
+  <div class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-mark"><svg class="icon"><use href="#i-droplet"></use></svg></span>
+        <span class="auth-brand-name">AquaTrack</span>
+      </div>
+
+      <h1 id="auth-title">Нэвтрэх</h1>
+      <p class="auth-subtitle" id="auth-subtitle"></p>
+
+      <!-- Appears only if supabase-config.js still has the placeholder values -->
+      <div class="auth-notice" id="auth-setup-notice" hidden>
+        <strong>Supabase холбогдоогүй байна.</strong>
+        <code>supabase-config.js</code> файлыг нээж, Project URL болон anon key-г оруулна уу.
+      </div>
+
+      <form id="auth-form" novalidate>
+        <div class="field" id="auth-name-field" hidden>
+          <label for="auth-name">Бүтэн нэр</label>
+          <input type="text" id="auth-name" autocomplete="name" placeholder="Жишээ: Болд Баатар">
+        </div>
+        <div class="field">
+          <label for="auth-email">Имэйл</label>
+          <input type="email" id="auth-email" autocomplete="email" placeholder="ner@example.com">
+        </div>
+        <div class="field">
+          <label for="auth-password">Нууц үг</label>
+          <input type="password" id="auth-password" autocomplete="current-password" placeholder="Дор хаяж 6 тэмдэгт">
+        </div>
+        <p class="auth-message" id="auth-message" role="alert"></p>
+        <button class="btn btn-primary btn-block" id="auth-submit" type="submit">Нэвтрэх</button>
+      </form>
+
+      <p class="auth-switch">
+        <span id="auth-switch-text">AquaTrack-д шинэ юу?</span>
+        <button type="button" class="link-btn" id="auth-switch-btn">Бүртгүүлэх</button>
+      </p>
+    </div>
+  </div>
+
+  <!-- Order matters: library first, then your keys, then the app -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <script src="supabase-config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

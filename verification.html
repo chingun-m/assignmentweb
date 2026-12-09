@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Баталгаажуулалт – AquaTrack</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="verification">
+
+  <!-- Shown for a moment while the page checks that you are signed in -->
+  <div class="loading-screen" id="loading-screen">
+    <span class="brand-mark"><svg class="icon"><use href="#i-droplet"></use></svg></span>
+    <p>AquaTrack ачаалж байна…</p>
+  </div>
+
+  <div class="app" id="app" hidden>
+    <!-- The sidebar menu and the top bar are drawn by script.js (renderShell) -->
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+
+      <main class="content">
+        <section class="page active">
+          <div class="role-banner" id="verification-role-banner"></div>
+          <div class="verification-list" id="verification-list"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Shared pop-up window (confirmations, forms, details) and messages -->
+  <dialog id="app-dialog" class="dialog">
+    <div id="dialog-content"></div>
+  </dialog>
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <!-- Order matters: library first, then your keys, then the app -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <script src="supabase-config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

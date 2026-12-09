@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Түүх ба тайлан – AquaTrack</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="history">
+
+  <!-- Shown for a moment while the page checks that you are signed in -->
+  <div class="loading-screen" id="loading-screen">
+    <span class="brand-mark"><svg class="icon"><use href="#i-droplet"></use></svg></span>
+    <p>AquaTrack ачаалж байна…</p>
+  </div>
+
+  <div class="app" id="app" hidden>
+    <!-- The sidebar menu and the top bar are drawn by script.js (renderShell) -->
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+
+      <main class="content">
+        <section class="page active">
+          <div class="stats-grid stats-grid-3" id="history-stats"></div>
+
+          <div class="toolbar toolbar-wrap">
+            <label class="filter-field">Эхлэх огноо
+              <input type="date" id="history-from">
+            </label>
+            <label class="filter-field">Дуусах огноо
+              <input type="date" id="history-to">
+            </label>
+            <select id="history-facility" aria-label="Байгууллагаар шүүх">
+              <option value="all">Бүх байгууллага</option>
+            </select>
+            <select id="history-purifier" aria-label="Цэвэршүүлэгчээр шүүх">
+              <option value="all">Бүх цэвэршүүлэгч</option>
+            </select>
+            <select id="history-status" aria-label="Төлвөөр шүүх">
+              <option value="all">Баталгаажсан ба татгалзсан</option>
+              <option value="verified">Баталгаажсан</option>
+              <option value="rejected">Татгалзсан</option>
+            </select>
+            <button class="btn btn-secondary" id="history-clear" type="button">Шүүлт цэвэрлэх</button>
+          </div>
+
+          <div class="card table-card">
+            <div class="table-wrap">
+              <table class="table-wide table-stack">
+                <thead>
+                  <tr>
+                    <th>Хүсэлт</th><th>Цэвэршүүлэгч</th><th>Мэдээлэгч</th><th>Солигч</th>
+                    <th>Баталгаажуулагч</th><th>Мэдээлсэн</th><th>Сольсон</th><th>Шийдвэрлэсэн</th><th>Төлөв</th>
+                  </tr>
+                </thead>
+                <tbody id="history-table-body"></tbody>
+              </table>
+            </div>
+            <div class="empty" id="history-empty" hidden>Эдгээр шүүлтэд тохирох дууссан эсвэл татгалзсан хүсэлт олдсонгүй.</div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Shared pop-up window (confirmations, forms, details) and messages -->
+  <dialog id="app-dialog" class="dialog">
+    <div id="dialog-content"></div>
+  </dialog>
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <!-- Order matters: library first, then your keys, then the app -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <script src="supabase-config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>

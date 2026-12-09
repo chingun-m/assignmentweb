@@ -552,3 +552,9 @@ select { max-width: 100%; }
   .auth-card { padding: 24px; }
   .toast-stack { bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* =========================================================
+   10. Links styled as buttons and menu items (multi-page version)
+   ========================================================= */
+a.nav-link, a.btn { text-decoration: none; }
+a.btn:hover { text-decoration: none; }

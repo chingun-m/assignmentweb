@@ -1,350 +1,69 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="mn">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AquaTrack – Water Purifier Maintenance</title>
+  <title>Хяналтын самбар – AquaTrack</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-page="dashboard">
 
-  <!--
-    SVG icon sprite (Lucide-style, drawn inline so no library is needed).
-    Use an icon anywhere with: <svg class="icon"><use href="#i-name"></use></svg>
-  -->
-  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
-    <symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol>
-    <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
-    <symbol id="i-purifier" viewBox="0 0 24 24"><path d="M8 3h8l1 4v13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V7z"/><path d="M7 11h10"/><path d="M12 14v3"/></symbol>
-    <symbol id="i-clipboard" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/></symbol>
-    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
-    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
-    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
-    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
-    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
-    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
-    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
-    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
-    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.48 12H2"/></symbol>
-    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
-    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
-    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
-    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
-  </svg>
-
-  <!-- Shown for a moment while the app checks whether you are already signed in -->
+  <!-- Shown for a moment while the page checks that you are signed in -->
   <div class="loading-screen" id="loading-screen">
     <span class="brand-mark"><svg class="icon"><use href="#i-droplet"></use></svg></span>
-    <p>Loading AquaTrack…</p>
+    <p>AquaTrack ачаалж байна…</p>
   </div>
 
-  <!-- ===================== SIGN IN / SIGN UP ===================== -->
-  <div class="auth-screen" id="auth-screen" hidden>
-    <div class="auth-card">
-      <div class="auth-brand">
-        <span class="brand-mark"><svg class="icon"><use href="#i-droplet"></use></svg></span>
-        <span class="auth-brand-name">AquaTrack</span>
-      </div>
-
-      <h1 id="auth-title">Sign in</h1>
-      <p class="auth-subtitle" id="auth-subtitle">Sign in to manage water purifier maintenance.</p>
-
-      <!-- Appears only if supabase-config.js still has the placeholder values -->
-      <div class="auth-notice" id="auth-setup-notice" hidden>
-        <strong>Supabase is not connected yet.</strong>
-        Open <code>supabase-config.js</code> and paste in your Project URL and anon key.
-      </div>
-
-      <form id="auth-form" novalidate>
-        <div class="field" id="auth-name-field" hidden>
-          <label for="auth-name">Full name</label>
-          <input type="text" id="auth-name" autocomplete="name" placeholder="e.g. Dana Whitfield">
-        </div>
-        <div class="field">
-          <label for="auth-email">Email</label>
-          <input type="email" id="auth-email" autocomplete="email" placeholder="you@example.com">
-        </div>
-        <div class="field">
-          <label for="auth-password">Password</label>
-          <input type="password" id="auth-password" autocomplete="current-password" placeholder="At least 6 characters">
-        </div>
-        <p class="auth-message" id="auth-message" role="alert"></p>
-        <button class="btn btn-primary btn-block" id="auth-submit" type="submit">Sign in</button>
-      </form>
-
-      <p class="auth-switch">
-        <span id="auth-switch-text">New to AquaTrack?</span>
-        <button type="button" class="link-btn" id="auth-switch-btn">Create an account</button>
-      </p>
-    </div>
-  </div>
-
-  <!-- ===================== MAIN APP (hidden until signed in) ===================== -->
   <div class="app" id="app" hidden>
-
-    <!-- ===================== SIDEBAR ===================== -->
-    <aside class="sidebar" id="sidebar">
-      <div class="brand">
-        <span class="brand-mark"><svg class="icon"><use href="#i-droplet"></use></svg></span>
-        <span class="brand-name">AquaTrack</span>
-      </div>
-
-      <nav class="nav" aria-label="Main navigation">
-        <!-- data-page tells script.js which page section to show -->
-        <button class="nav-link active" data-page="dashboard">
-          <svg class="icon"><use href="#i-dashboard"></use></svg><span>Dashboard</span>
-        </button>
-        <button class="nav-link" data-page="purifiers">
-          <svg class="icon"><use href="#i-purifier"></use></svg><span>Purifiers</span>
-        </button>
-        <button class="nav-link" data-page="requests">
-          <svg class="icon"><use href="#i-clipboard"></use></svg><span>Replacement Requests</span>
-          <span class="nav-badge" id="nav-badge-requests" hidden>0</span>
-        </button>
-        <button class="nav-link" data-page="verification">
-          <svg class="icon"><use href="#i-shield"></use></svg><span>Verification</span>
-          <span class="nav-badge" id="nav-badge-verification" hidden>0</span>
-        </button>
-        <button class="nav-link" data-page="history">
-          <svg class="icon"><use href="#i-history"></use></svg><span>History &amp; Reports</span>
-        </button>
-        <!-- Only visible to admins (script.js shows or hides it) -->
-        <button class="nav-link" data-page="users" id="nav-users" hidden>
-          <svg class="icon"><use href="#i-users"></use></svg><span>Users</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-footer">
-        <!-- The signed-in user (name and role come from the profiles table) -->
-        <div class="profile">
-          <span class="avatar" id="profile-avatar">--</span>
-          <div class="profile-text">
-            <span class="profile-name" id="profile-name">Loading…</span>
-            <span class="profile-role" id="profile-role"></span>
-          </div>
-        </div>
-        <button class="reset-btn" id="sign-out-btn" type="button">
-          <svg class="icon"><use href="#i-logout"></use></svg><span>Sign out</span>
-        </button>
-      </div>
-    </aside>
+    <!-- The sidebar menu and the top bar are drawn by script.js (renderShell) -->
+    <aside class="sidebar" id="sidebar"></aside>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
-    <!-- ===================== MAIN AREA ===================== -->
     <div class="main">
-
-      <header class="topbar">
-        <button class="icon-btn menu-toggle" id="menu-toggle" type="button" aria-label="Open menu">
-          <svg class="icon"><use href="#i-menu"></use></svg>
-        </button>
-        <div class="topbar-title">
-          <h1 id="page-title">Dashboard</h1>
-          <p id="page-description"></p>
-        </div>
-        <div class="topbar-actions">
-          <button class="icon-btn notif-btn" id="notification-btn" type="button" aria-label="Notifications">
-            <svg class="icon"><use href="#i-bell"></use></svg>
-            <span class="notif-count" id="notification-count" hidden>0</span>
-          </button>
-          <div class="topbar-user">
-            <span class="topbar-user-name" id="header-user-name"></span>
-            <span class="topbar-user-role" id="header-user-role"></span>
-          </div>
-        </div>
-      </header>
+      <header class="topbar" id="topbar"></header>
 
       <main class="content">
-
-        <!-- ---------- Page 1: Dashboard ---------- -->
-        <section class="page active" id="page-dashboard">
+        <section class="page active">
           <div class="stats-grid" id="stats-grid"></div>
 
           <div class="quick-actions">
-            <button class="btn btn-primary" type="button" data-action="report-problem">
-              <svg class="icon"><use href="#i-plus"></use></svg>Report a problem
-            </button>
-            <button class="btn btn-secondary" type="button" data-go="purifiers">
-              <svg class="icon"><use href="#i-purifier"></use></svg>View purifiers
-            </button>
+            <a class="btn btn-primary" href="requests.html">
+              <svg class="icon"><use href="#i-plus"></use></svg>Асуудал мэдээлэх
+            </a>
+            <a class="btn btn-secondary" href="purifiers.html">
+              <svg class="icon"><use href="#i-purifier"></use></svg>Цэвэршүүлэгчдийг харах
+            </a>
           </div>
 
           <div class="dashboard-grid">
             <div class="card">
-              <div class="card-head"><h2>Recent maintenance requests</h2></div>
+              <div class="card-head"><h2>Сүүлийн хүсэлтүүд</h2></div>
               <div class="list" id="recent-requests"></div>
             </div>
             <div class="card card-urgent">
               <div class="card-head">
-                <h2>Needs attention</h2>
-                <span class="card-hint">Open for the longest time first</span>
+                <h2>Анхаарал шаардлагатай</h2>
+                <span class="card-hint">Хамгийн удаан хүлээгдэж буй нь эхэнд</span>
               </div>
               <div class="list" id="urgent-requests"></div>
             </div>
             <div class="card dashboard-wide">
-              <div class="card-head"><h2>Recent activity</h2></div>
+              <div class="card-head"><h2>Сүүлийн үйл ажиллагаа</h2></div>
               <ul class="feed" id="activity-feed"></ul>
             </div>
           </div>
         </section>
-
-        <!-- ---------- Page 2: Purifiers ---------- -->
-        <section class="page" id="page-purifiers">
-          <div class="toolbar">
-            <div class="search-box">
-              <svg class="icon"><use href="#i-search"></use></svg>
-              <input type="search" id="purifier-search" placeholder="Search by ID, name or location" aria-label="Search purifiers">
-            </div>
-            <select id="purifier-status-filter" aria-label="Filter by status">
-              <option value="all">All statuses</option>
-              <option value="ready">Ready to use</option>
-              <option value="needs_replacement">Needs replacement</option>
-              <option value="awaiting_verification">Awaiting verification</option>
-            </select>
-            <select id="purifier-facility-filter" aria-label="Filter by facility">
-              <option value="all">All facilities</option>
-            </select>
-            <button class="btn btn-primary" id="add-purifier-btn" type="button">
-              <svg class="icon"><use href="#i-plus"></use></svg>Add purifier
-            </button>
-          </div>
-
-          <div class="card table-card">
-            <div class="table-wrap">
-              <table class="table-stack">
-                <thead>
-                  <tr>
-                    <th>ID</th><th>Name</th><th>Facility</th><th>Location</th>
-                    <th>Status</th><th>Last replacement</th><th><span class="sr-only">Actions</span></th>
-                  </tr>
-                </thead>
-                <tbody id="purifier-table-body"></tbody>
-              </table>
-            </div>
-            <div class="empty" id="purifier-empty" hidden>No purifiers match your search or filters.</div>
-          </div>
-        </section>
-
-        <!-- ---------- Page 3: Replacement Requests ---------- -->
-        <section class="page" id="page-requests">
-          <div class="two-col">
-            <div class="card">
-              <div class="card-head"><h2>Report a purifier</h2></div>
-              <form id="request-form" novalidate>
-                <div class="field">
-                  <label for="request-purifier">Purifier</label>
-                  <select id="request-purifier"></select>
-                  <span class="field-error" id="request-purifier-error"></span>
-                </div>
-                <div class="field">
-                  <label for="request-description">Notes <span class="optional">(optional)</span></label>
-                  <textarea id="request-description" rows="4" placeholder="For example: the bottle is almost empty and water is slow."></textarea>
-                </div>
-                <p class="form-note">Reporting as <strong id="request-reporter-name"></strong></p>
-                <button class="btn btn-primary" type="submit">Submit request</button>
-              </form>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <h2>All requests</h2>
-                <select id="request-status-filter" aria-label="Filter requests by status">
-                  <option value="open">Open requests</option>
-                  <option value="all">All requests</option>
-                  <option value="needs_replacement">Needs replacement</option>
-                  <option value="awaiting_verification">Awaiting verification</option>
-                  <option value="rejected">Needs attention (rejected)</option>
-                  <option value="verified">Verified</option>
-                </select>
-              </div>
-              <div class="list" id="request-list"></div>
-            </div>
-          </div>
-        </section>
-
-        <!-- ---------- Page 4: Verification ---------- -->
-        <section class="page" id="page-verification">
-          <div class="role-banner" id="verification-role-banner"></div>
-          <div class="verification-list" id="verification-list"></div>
-        </section>
-
-        <!-- ---------- Page 5: History & Reports ---------- -->
-        <section class="page" id="page-history">
-          <div class="stats-grid stats-grid-3" id="history-stats"></div>
-
-          <div class="toolbar toolbar-wrap">
-            <label class="filter-field">From
-              <input type="date" id="history-from">
-            </label>
-            <label class="filter-field">To
-              <input type="date" id="history-to">
-            </label>
-            <select id="history-facility" aria-label="Filter by facility">
-              <option value="all">All facilities</option>
-            </select>
-            <select id="history-purifier" aria-label="Filter by purifier">
-              <option value="all">All purifiers</option>
-            </select>
-            <select id="history-status" aria-label="Filter by status">
-              <option value="all">Verified and rejected</option>
-              <option value="verified">Verified</option>
-              <option value="rejected">Rejected</option>
-            </select>
-            <button class="btn btn-secondary" id="history-clear" type="button">Clear filters</button>
-          </div>
-
-          <div class="card table-card">
-            <div class="table-wrap">
-              <table class="table-wide table-stack">
-                <thead>
-                  <tr>
-                    <th>Request</th><th>Purifier</th><th>Reporter</th><th>Replaced by</th>
-                    <th>Verifier</th><th>Reported</th><th>Replaced</th><th>Verified</th><th>Status</th>
-                  </tr>
-                </thead>
-                <tbody id="history-table-body"></tbody>
-              </table>
-            </div>
-            <div class="empty" id="history-empty" hidden>No completed or rejected requests match these filters.</div>
-          </div>
-        </section>
-
-        <!-- ---------- Page 6: Users (admin only) ---------- -->
-        <section class="page" id="page-users">
-          <div class="card role-help">
-            <h2>What each role can do</h2>
-            <ul>
-              <li><strong>Facility user</strong> reports purifiers that need a new bottle.</li>
-              <li><strong>Maintenance staff</strong> also records bottle replacements and can add purifiers.</li>
-              <li><strong>Verifier</strong> also approves or rejects replacements (never their own) and can add purifiers.</li>
-              <li><strong>Administrator</strong> can do all of the above and change roles on this page.</li>
-            </ul>
-          </div>
-          <div class="card table-card">
-            <div class="table-wrap">
-              <table class="table-stack">
-                <thead>
-                  <tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th></tr>
-                </thead>
-                <tbody id="users-table-body"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
       </main>
     </div>
   </div>
 
-  <!-- Reusable dialog: script.js fills #dialog-content for confirmations, forms and details -->
+  <!-- Shared pop-up window (confirmations, forms, details) and messages -->
   <dialog id="app-dialog" class="dialog">
     <div id="dialog-content"></div>
   </dialog>
-
-  <!-- Success / error messages appear here -->
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <!-- Order matters: library first, then your keys, then the app -->

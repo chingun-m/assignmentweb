@@ -1,32 +1,27 @@
 "use strict";
 
 /* =========================================================
-   AquaTrack – script.js (Supabase version)
+   AquaTrack – script.js (multi-page, Mongolian)
+   Every HTML page loads this same file. It reads
+   <body data-page="..."> to know which page it is on.
+
    Sections:
-   1 Constants           5 Dialog & toast        9 Verification actions
-   2 Authentication      6 Rendering helpers     10 Purifier actions
-   3 Data access layer   7 Page renderers        11 Navigation
-   4 Small helpers       8 Request actions       12 Events & start-up
-
-   Needs: supabase-config.js (loaded first) which provides `db`
-   and `supabaseConfigured`. The database rules live in schema.sql.
-
-   How data flows now:
-   - loadData() reads all tables from Supabase into `state`.
-   - Actions send ONE change to Supabase, then call refreshData().
-   - The database triggers update the purifier status and activity
-     feed, so refreshData() brings back the correct, final result.
+   1 Constants & text      5 Dialog & toast        9 Verification actions
+   2 Page shell (menu)     6 Rendering helpers     10 Purifier & user actions
+   3 Authentication        7 Page renderers        11 Events & start-up
+   4 Data access layer     8 Request actions
    ========================================================= */
 
-/* ---------- 1. Constants ---------- */
-const URGENT_AFTER_HOURS = 24;       // open requests older than this are highlighted
+/* ---------- 1. Constants & text ---------- */
+const PAGE = document.body.dataset.page;      // "login", "dashboard", "purifiers", ...
+const URGENT_AFTER_HOURS = 24;                // open requests older than this are highlighted
 
 const STATUS_LABELS = {
-  ready: "Ready to use",
-  needs_replacement: "Needs replacement",
-  awaiting_verification: "Awaiting verification",
-  verified: "Verified",
-  rejected: "Rejected"
+  ready: "Ашиглахад бэлэн",
+  needs_replacement: "Солих шаардлагатай",
+  awaiting_verification: "Баталгаажуулалт хүлээж буй",
+  verified: "Баталгаажсан",
+  rejected: "Татгалзсан"
 };
 const BADGE_CLASS = {
   ready: "badge-ready",
@@ -38,64 +33,132 @@ const BADGE_CLASS = {
 // A request is "open" until a verifier approves it. Rejected requests stay open.
 const OPEN_STATUSES = ["needs_replacement", "awaiting_verification", "rejected"];
 
-const ROLE_LABELS = { user: "Facility user", staff: "Maintenance staff", verifier: "Verifier", admin: "Administrator" };
+const ROLE_LABELS = {
+  user: "Хэрэглэгч",
+  staff: "Засвар үйлчилгээний ажилтан",
+  verifier: "Баталгаажуулагч",
+  admin: "Админ"
+};
 
+// One entry per page: its file, menu icon, title and short description
 const PAGES = {
-  dashboard:    { title: "Dashboard", description: "Overview of purifier maintenance across all facilities." },
-  purifiers:    { title: "Purifiers", description: "Every registered purifier and its current status." },
-  requests:     { title: "Replacement Requests", description: "Report an empty bottle and record replacements." },
-  verification: { title: "Verification", description: "Check completed replacements and approve or reject them." },
-  history:      { title: "History & Reports", description: "Completed and rejected requests with maintenance statistics." },
-  users:        { title: "Users", description: "See everyone with an account and change their role." }
+  dashboard:    { file: "index.html",        icon: "dashboard", title: "Хяналтын самбар",   description: "Бүх байгууллагын цэвэршүүлэгчийн засвар үйлчилгээний тойм." },
+  purifiers:    { file: "purifiers.html",    icon: "purifier",  title: "Цэвэршүүлэгчид",    description: "Бүртгэлтэй бүх цэвэршүүлэгч болон тэдгээрийн одоогийн төлөв." },
+  requests:     { file: "requests.html",     icon: "clipboard", title: "Солих хүсэлт",      description: "Сав дууссан тухай мэдээлж, солилтыг бүртгэнэ." },
+  verification: { file: "verification.html", icon: "shield",    title: "Баталгаажуулалт",   description: "Хийгдсэн солилтыг шалгаж, зөвшөөрөх эсвэл татгалзана." },
+  history:      { file: "history.html",      icon: "history",   title: "Түүх ба тайлан",    description: "Дууссан болон татгалзсан хүсэлтүүд, статистик." },
+  users:        { file: "users.html",        icon: "users",     title: "Хэрэглэгчид",       description: "Бүртгэлтэй хэрэглэгчдийг харж, эрхийг нь өөрчилнө.", adminOnly: true }
 };
 
 // Everything shown on screen comes from this one object (loaded from Supabase)
 let state = { profiles: [], purifiers: [], requests: [], activity: [] };
 let currentUserId = null;      // id of the signed-in user (matches profiles.id)
-let activeUserId = null;       // the user whose app session is running (prevents double start-up)
-let authMode = "signin";       // login screen mode: "signin" or "signup"
+let activeUserId = null;       // prevents starting the app twice for the same user
+let authMode = "signin";       // login page mode: "signin" or "signup"
 let dialogConfirmHandler = null;
 
-/* ---------- 2. Authentication ---------- */
+// Icons are drawn once here and injected into every page (Lucide-style paths)
+const ICON_PATHS = {
+  droplet: '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
+  dashboard: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+  purifier: '<path d="M8 3h8l1 4v13a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V7z"/><path d="M7 11h10"/><path d="M12 14v3"/>',
+  clipboard: '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/>',
+  activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.48 12H2"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>'
+};
+const SPRITE = `<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">${
+  Object.entries(ICON_PATHS).map(([name, body]) => `<symbol id="i-${name}" viewBox="0 0 24 24">${body}</symbol>`).join("")
+}</svg>`;
 
-// Shows exactly one of the three top-level screens
-function showScreen(name) {            // "loading" | "auth" | "app"
-  $("#loading-screen").hidden = name !== "loading";
-  $("#auth-screen").hidden = name !== "auth";
-  $("#app").hidden = name !== "app";
+/* ---------- 2. Page shell (sidebar and top bar) ---------- */
+// Every app page has empty #sidebar and #topbar elements. This fills them in,
+// so the menu is written once here instead of being copied into six HTML files.
+function renderShell() {
+  const user = currentUser();
+  const links = Object.entries(PAGES)
+    .filter(([, page]) => !page.adminOnly || user.role === "admin")
+    .map(([name, page]) => `
+      <a class="nav-link ${name === PAGE ? "active" : ""}" href="${page.file}">
+        ${icon(page.icon)}<span>${page.title}</span>
+        ${name === "requests" || name === "verification" ? `<span class="nav-badge" id="nav-badge-${name}" hidden>0</span>` : ""}
+      </a>`).join("");
+
+  $("#sidebar").innerHTML = `
+    <div class="brand"><span class="brand-mark">${icon("droplet")}</span><span class="brand-name">AquaTrack</span></div>
+    <nav class="nav" aria-label="Үндсэн цэс">${links}</nav>
+    <div class="sidebar-footer">
+      <div class="profile">
+        <span class="avatar">${esc(initials(user.full_name))}</span>
+        <div class="profile-text">
+          <span class="profile-name">${esc(user.full_name)}</span>
+          <span class="profile-role">${ROLE_LABELS[user.role]}</span>
+        </div>
+      </div>
+      <button class="reset-btn" type="button" data-action="sign-out">${icon("logout")}<span>Гарах</span></button>
+    </div>`;
+
+  $("#topbar").innerHTML = `
+    <button class="icon-btn menu-toggle" type="button" data-action="open-menu" aria-label="Цэс нээх">${icon("menu")}</button>
+    <div class="topbar-title"><h1>${PAGES[PAGE].title}</h1><p>${PAGES[PAGE].description}</p></div>
+    <div class="topbar-actions">
+      <button class="icon-btn notif-btn" type="button" data-action="notifications" aria-label="Мэдэгдэл">
+        ${icon("bell")}<span class="notif-count" id="notification-count" hidden>0</span>
+      </button>
+      <div class="topbar-user">
+        <span class="topbar-user-name">${esc(user.full_name)}</span>
+        <span class="topbar-user-role">${ROLE_LABELS[user.role]}</span>
+      </div>
+    </div>`;
 }
 
+function setSidebarOpen(isOpen) {
+  $("#sidebar").classList.toggle("open", isOpen);
+  $("#sidebar-backdrop").classList.toggle("open", isOpen);
+}
+
+/* ---------- 3. Authentication ---------- */
 function setAuthMessage(text, type = "error") {
   const message = $("#auth-message");
   message.textContent = text;
   message.classList.toggle("info", type === "info");
 }
 
-// Switches the login card between "Sign in" and "Create account"
+// Switches the login card between "Нэвтрэх" and "Бүртгүүлэх"
 function setAuthMode(mode) {
   authMode = mode;
   const signingUp = mode === "signup";
-  $("#auth-title").textContent = signingUp ? "Create account" : "Sign in";
+  $("#auth-title").textContent = signingUp ? "Бүртгүүлэх" : "Нэвтрэх";
   $("#auth-subtitle").textContent = signingUp
-    ? "Create an account to report and track purifier problems."
-    : "Sign in to manage water purifier maintenance.";
-  $("#auth-submit").textContent = signingUp ? "Create account" : "Sign in";
-  $("#auth-switch-text").textContent = signingUp ? "Already have an account?" : "New to AquaTrack?";
-  $("#auth-switch-btn").textContent = signingUp ? "Sign in" : "Create an account";
+    ? "Цэвэршүүлэгчийн асуудлыг мэдээлэх, хянахын тулд бүртгүүлнэ үү."
+    : "Цэвэршүүлэгчийн засвар үйлчилгээг удирдахын тулд нэвтэрнэ үү.";
+  $("#auth-submit").textContent = signingUp ? "Бүртгэл үүсгэх" : "Нэвтрэх";
+  $("#auth-switch-text").textContent = signingUp ? "Бүртгэлтэй юу?" : "AquaTrack-д шинэ юу?";
+  $("#auth-switch-btn").textContent = signingUp ? "Нэвтрэх" : "Бүртгүүлэх";
   $("#auth-name-field").hidden = !signingUp;
   $("#auth-password").autocomplete = signingUp ? "new-password" : "current-password";
   setAuthMessage("");
 }
 
-// Turns Supabase's technical messages into plain English
+// Turns Supabase's technical (English) messages into plain Mongolian
 function friendlyAuthError(error) {
   const text = (error.message || "").toLowerCase();
-  if (text.includes("invalid login")) return "Email or password is incorrect.";
-  if (text.includes("already registered")) return "An account with this email already exists. Try signing in.";
-  if (text.includes("not confirmed")) return "Please confirm your email first. Check your inbox for the link.";
-  if (text.includes("rate limit")) return "Too many attempts. Please wait a minute and try again.";
-  if (text.includes("at least")) return "Password must be at least 6 characters.";
-  return error.message || "Something went wrong. Please try again.";
+  if (text.includes("invalid login")) return "Имэйл эсвэл нууц үг буруу байна.";
+  if (text.includes("already registered")) return "Энэ имэйлээр бүртгэл аль хэдийн үүссэн байна. Нэвтэрч үзнэ үү.";
+  if (text.includes("not confirmed")) return "Эхлээд имэйлээ баталгаажуулна уу. Имэйл хайрцгаа шалгана уу.";
+  if (text.includes("rate limit")) return "Хэт олон оролдлого хийлээ. Нэг минут хүлээгээд дахин оролдоно уу.";
+  if (text.includes("at least")) return "Нууц үг дор хаяж 6 тэмдэгттэй байх ёстой.";
+  return error.message || "Алдаа гарлаа. Дахин оролдоно уу.";
 }
 
 async function handleAuthSubmit(event) {
@@ -106,14 +169,14 @@ async function handleAuthSubmit(event) {
   const signingUp = authMode === "signup";
 
   // Basic checks before we contact the server
-  if (signingUp && !name) return setAuthMessage("Enter your full name.");
-  if (!email.includes("@")) return setAuthMessage("Enter a valid email address.");
-  if (password.length < 6) return setAuthMessage("Password must be at least 6 characters.");
+  if (signingUp && !name) return setAuthMessage("Бүтэн нэрээ оруулна уу.");
+  if (!email.includes("@")) return setAuthMessage("Зөв имэйл хаяг оруулна уу.");
+  if (password.length < 6) return setAuthMessage("Нууц үг дор хаяж 6 тэмдэгттэй байх ёстой.");
 
   setAuthMessage("");
   const button = $("#auth-submit");
   button.disabled = true;
-  button.textContent = "Please wait…";
+  button.textContent = "Түр хүлээнэ үү…";
 
   try {
     if (signingUp) {
@@ -123,9 +186,9 @@ async function handleAuthSubmit(event) {
       if (!data.session) {
         // Email confirmation is switched on in Supabase, so they must confirm first
         setAuthMode("signin");
-        setAuthMessage("Account created. Check your email to confirm it, then sign in.", "info");
+        setAuthMessage("Бүртгэл үүслээ. Имэйлээ баталгаажуулаад дараа нь нэвтэрнэ үү.", "info");
       }
-      // If a session came back, onAuthStateChange (section 12) signs them in automatically
+      // If a session came back, onAuthStateChange (section 11) takes them to the dashboard
     } else {
       const { error } = await db.auth.signInWithPassword({ email, password });
       if (error) throw error;
@@ -134,55 +197,50 @@ async function handleAuthSubmit(event) {
     setAuthMessage(friendlyAuthError(error));
   } finally {
     button.disabled = false;
-    button.textContent = authMode === "signup" ? "Create account" : "Sign in";
+    button.textContent = authMode === "signup" ? "Бүртгэл үүсгэх" : "Нэвтрэх";
   }
 }
 
 async function signOut() {
   await db.auth.signOut();
-  showSignedOut();
+  window.location.replace("login.html");
 }
 
-// Called when a user is signed in (page load with saved session, or fresh login)
+// Called on every app page once we know someone is signed in
 async function startApp(user) {
   if (activeUserId === user.id) return;     // already running for this user
   activeUserId = user.id;
   currentUserId = user.id;
-  showScreen("loading");
 
   try {
     await loadData();
   } catch (error) {
-    activeUserId = null;
-    await db.auth.signOut();
-    showScreen("auth");
-    setAuthMessage(`Could not load data: ${friendlyDbError(error)} Did you run schema.sql?`);
-    return;
+    return failStart(`Мэдээлэл ачаалж чадсангүй: ${friendlyDbError(error)} schema.sql-г ажиллуулсан эсэхээ шалгана уу.`);
   }
-
   if (!currentUser()) {
     // Signed in, but no profile row exists (the sign-up trigger from schema.sql is missing)
-    activeUserId = null;
-    await db.auth.signOut();
-    showScreen("auth");
-    setAuthMessage("Your profile was not found. Check that schema.sql ran completely.");
+    return failStart("Таны профайл олдсонгүй. schema.sql бүрэн ажилласан эсэхийг шалгана уу.");
+  }
+  // Only admins may open the Users page
+  if (PAGES[PAGE].adminOnly && currentUser().role !== "admin") {
+    window.location.replace("index.html");
     return;
   }
 
-  showScreen("app");
-  showPage("dashboard");
+  $("#loading-screen").hidden = true;
+  $("#app").hidden = false;
   renderAll();
+  applyPurifierFromUrl();
 }
 
-function showSignedOut() {
-  activeUserId = null;
-  currentUserId = null;
-  state = { profiles: [], purifiers: [], requests: [], activity: [] };
-  $("#auth-password").value = "";
-  showScreen("auth");
+// Sign out and go to the login page, which shows the message
+async function failStart(message) {
+  try { sessionStorage.setItem("aquatrack_login_message", message); } catch (e) { /* ignore */ }
+  await db.auth.signOut();
+  window.location.replace("login.html");
 }
 
-/* ---------- 3. Data access layer (all Supabase queries live here) ---------- */
+/* ---------- 4. Data access layer (all Supabase queries live here) ---------- */
 
 // Supabase returns { data, error }. This throws the error so callers can use try/catch.
 function check(result) {
@@ -191,11 +249,11 @@ function check(result) {
 }
 
 function friendlyDbError(error) {
-  if (error.code === "23505") return "That purifier already has an open request.";
+  if (error.code === "23505") return "Энэ цэвэршүүлэгчид нээлттэй хүсэлт аль хэдийн байна.";
   if (error.code === "42501" || error.code === "PGRST116") {
-    return "That change was not allowed. Your role may not permit it, or someone else already updated it.";
+    return "Энэ өөрчлөлтийг хийх боломжгүй. Таны эрх хүрэхгүй эсвэл өөр хүн аль хэдийн шинэчилсэн байж магадгүй.";
   }
-  return error.message || "Something went wrong. Please try again.";
+  return error.message || "Алдаа гарлаа. Дахин оролдоно уу.";
 }
 
 // Reads every table into `state`
@@ -218,6 +276,10 @@ async function loadData() {
 async function refreshData() {
   try {
     await loadData();
+    if (PAGES[PAGE].adminOnly && currentUser().role !== "admin") {
+      window.location.replace("index.html");
+      return;
+    }
     renderAll();
   } catch (error) {
     console.warn("Could not refresh data.", error);
@@ -244,8 +306,14 @@ async function updateProfileRole(profileId, role) {
   return check(await db.from("profiles").update({ role }).eq("id", profileId).select().single());
 }
 
-/* ---------- 4. Small helpers ---------- */
+/* ---------- 5. Small helpers, dialog & toast ---------- */
 const $ = (selector, root = document) => root.querySelector(selector);
+
+// Same as addEventListener, but quietly does nothing if this page does not have the element
+function on(selector, eventName, handler) {
+  const element = $(selector);
+  if (element) element.addEventListener(eventName, handler);
+}
 
 // Escape text before putting it in HTML so user input can never inject markup
 function esc(value) {
@@ -260,31 +328,36 @@ function icon(name) {
 
 function nowIso() { return new Date().toISOString(); }
 
-function formatDateTime(iso) {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-}
+const pad = number => String(number).padStart(2, "0");
 
+// Dates use the numeric style common in Mongolia: 2026-12-09 and 12-09 14:05
 function formatDate(iso) {
   if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatDateTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function timeAgo(iso) {
   const minutes = Math.round((Date.now() - new Date(iso)) / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return "дөнгөж сая";
+  if (minutes < 60) return `${minutes} минутын өмнө`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return `${Math.floor(hours / 24)} d ago`;
+  if (hours < 24) return `${hours} цагийн өмнө`;
+  return `${Math.floor(hours / 24)} өдрийн өмнө`;
 }
 
 function formatDuration(ms) {
   const minutes = Math.round(ms / 60000);
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60) return `${minutes} мин`;
   const hours = minutes / 60;
-  if (hours < 24) return `${hours.toFixed(1)} h`;
-  return `${(hours / 24).toFixed(1)} d`;
+  if (hours < 24) return `${hours.toFixed(1)} цаг`;
+  return `${(hours / 24).toFixed(1)} өдөр`;
 }
 
 function initials(fullName) {
@@ -300,10 +373,15 @@ const isOpen = request => OPEN_STATUSES.includes(request.status);
 const getOpenRequestForPurifier = purifierId =>
   state.requests.find(r => r.purifier_id === purifierId && isOpen(r));
 
-// Simulated permissions (real enforcement comes with Supabase later)
+// Who may do what (the database enforces this too; these checks give friendly messages)
 const hasRole = (...roles) => Boolean(currentUser()) && roles.includes(currentUser().role);
 const canReplace = () => hasRole("staff", "admin");
 const canVerify = () => hasRole("verifier", "admin");
+const canAddPurifier = () => hasRole("staff", "verifier", "admin");
+
+function roleMessage(who) {
+  return `Зөвхөн ${who} энэ үйлдлийг хийх эрхтэй. Таны эрх: ${ROLE_LABELS[currentUser().role]}.`;
+}
 
 function requireRole(isAllowed, message) {
   if (!isAllowed) showToast(message, "error");
@@ -314,7 +392,6 @@ function badge(status) {
   return `<span class="badge ${BADGE_CLASS[status]}">${STATUS_LABELS[status]}</span>`;
 }
 
-/* ---------- 5. Dialog & toast ---------- */
 function showToast(message, type = "success") {
   const toast = document.createElement("div");
   toast.className = `toast ${type}`;
@@ -328,11 +405,11 @@ function openDialog({ title, body, confirmText = null, confirmClass = "btn-prima
   $("#dialog-content").innerHTML = `
     <div class="dialog-head">
       <h2>${esc(title)}</h2>
-      <button class="icon-btn" type="button" data-dialog-close aria-label="Close">${icon("x")}</button>
+      <button class="icon-btn" type="button" data-dialog-close aria-label="Хаах">${icon("x")}</button>
     </div>
     <div class="dialog-body">${body}</div>
     <div class="dialog-actions">
-      <button class="btn btn-secondary" type="button" data-dialog-close>${confirmText ? "Cancel" : "Close"}</button>
+      <button class="btn btn-secondary" type="button" data-dialog-close>${confirmText ? "Цуцлах" : "Хаах"}</button>
       ${confirmText ? `<button class="btn ${confirmClass}" type="button" id="dialog-confirm">${esc(confirmText)}</button>` : ""}
     </div>`;
   dialogConfirmHandler = onConfirm;
@@ -368,10 +445,10 @@ function statCardHtml({ label, value, iconName, tone }) {
 
 // The most relevant timestamp for a request, depending on where it is in the workflow
 function latestEvent(request) {
-  if (request.status === "verified") return { label: "Verified", iso: request.verified_at, by: request.verified_by };
-  if (request.status === "rejected") return { label: "Rejected", iso: request.verified_at, by: request.verified_by };
-  if (request.status === "awaiting_verification") return { label: "Replaced", iso: request.replaced_at, by: request.replaced_by };
-  return { label: "Reported", iso: request.reported_at, by: request.reported_by };
+  if (request.status === "verified") return { label: "Баталгаажуулсан", iso: request.verified_at, by: request.verified_by };
+  if (request.status === "rejected") return { label: "Татгалзсан", iso: request.verified_at, by: request.verified_by };
+  if (request.status === "awaiting_verification") return { label: "Сольсон", iso: request.replaced_at, by: request.replaced_by };
+  return { label: "Мэдээлсэн", iso: request.reported_at, by: request.reported_by };
 }
 
 function isUrgent(request) {
@@ -387,7 +464,7 @@ function requestItemHtml(request, { highlightUrgent = false, showDetails = false
   if (showDetails) {
     if (request.description) details += `<div class="list-item-meta">${esc(request.description)}</div>`;
     if (request.status === "rejected") {
-      details += `<div class="list-item-meta">Rejected: ${esc(request.verification_notes)}</div>`;
+      details += `<div class="list-item-meta">Татгалзсан шалтгаан: ${esc(request.verification_notes)}</div>`;
     }
   }
   return `
@@ -395,7 +472,7 @@ function requestItemHtml(request, { highlightUrgent = false, showDetails = false
       <div class="list-item-main">
         <div class="list-item-title">${esc(request.id)} · ${esc(purifier.name)}</div>
         <div class="list-item-meta">${esc(purifier.facility)} – ${esc(purifier.location)}</div>
-        <div class="list-item-meta" title="${timeAgo(event.iso)}">${event.label} ${formatDateTime(event.iso)} by ${esc(profileName(event.by))}</div>
+        <div class="list-item-meta" title="${timeAgo(event.iso)}">${event.label}: ${formatDateTime(event.iso)} · ${esc(profileName(event.by))}</div>
         ${details}
       </div>
       <div class="list-item-side">${badge(request.status)}${actionHtml}</div>
@@ -417,31 +494,19 @@ function facilityOptions() {
 }
 
 /* ---------- 7. Page renderers ---------- */
+// Draws the menu and the content of the page we are on (each page has its own renderer)
 function renderAll() {
-  renderCurrentUser();
+  renderShell();
   renderBadges();
-  renderDashboard();
-  renderPurifiers();
-  renderRequestForm();
-  renderRequestList();
-  renderVerification();
-  renderHistory();
-  renderUsers();
-}
-
-function renderCurrentUser() {
-  const user = currentUser();
-  $("#profile-avatar").textContent = initials(user.full_name);
-  $("#profile-name").textContent = user.full_name;
-  $("#profile-role").textContent = ROLE_LABELS[user.role];
-  $("#header-user-name").textContent = user.full_name;
-  $("#header-user-role").textContent = ROLE_LABELS[user.role];
-  $("#request-reporter-name").textContent = user.full_name;
-
-  // The Users page is for admins only
-  const isAdmin = user.role === "admin";
-  $("#nav-users").hidden = !isAdmin;
-  if (!isAdmin && $("#page-users").classList.contains("active")) showPage("dashboard");
+  const pageRenderers = {
+    dashboard: renderDashboard,
+    purifiers: renderPurifiers,
+    requests: () => { renderRequestForm(); renderRequestList(); },
+    verification: renderVerification,
+    history: renderHistory,
+    users: renderUsers
+  };
+  pageRenderers[PAGE]();
 }
 
 // Notification counts in the sidebar and the bell icon
@@ -455,6 +520,7 @@ function renderBadges() {
 
 function setCountBadge(selector, count) {
   const element = $(selector);
+  if (!element) return;
   element.textContent = count;
   element.hidden = count === 0;
 }
@@ -462,32 +528,32 @@ function setCountBadge(selector, count) {
 function renderDashboard() {
   const countStatus = status => state.purifiers.filter(p => p.status === status).length;
   $("#stats-grid").innerHTML = [
-    { label: "Total Purifiers",       value: state.purifiers.length,              iconName: "purifier", tone: "blue" },
-    { label: "Needs Replacement",     value: countStatus("needs_replacement"),     iconName: "alert",    tone: "amber" },
-    { label: "Awaiting Verification", value: countStatus("awaiting_verification"), iconName: "shield",   tone: "violet" },
-    { label: "Ready to Use",          value: countStatus("ready"),                 iconName: "check",    tone: "green" }
+    { label: "Нийт цэвэршүүлэгч",          value: state.purifiers.length,              iconName: "purifier", tone: "blue" },
+    { label: "Солих шаардлагатай",         value: countStatus("needs_replacement"),     iconName: "alert",    tone: "amber" },
+    { label: "Баталгаажуулалт хүлээж буй", value: countStatus("awaiting_verification"), iconName: "shield",   tone: "violet" },
+    { label: "Ашиглахад бэлэн",            value: countStatus("ready"),                 iconName: "check",    tone: "green" }
   ].map(statCardHtml).join("");
 
   const recent = [...state.requests].sort((a, b) => new Date(b.reported_at) - new Date(a.reported_at)).slice(0, 5);
-  $("#recent-requests").innerHTML = recent.map(r => requestItemHtml(r)).join("") || emptyHtml("No requests yet.");
+  $("#recent-requests").innerHTML = recent.map(r => requestItemHtml(r)).join("") || emptyHtml("Хүсэлт одоогоор алга.");
 
   const urgent = state.requests
     .filter(r => r.status === "needs_replacement" || r.status === "rejected")
     .sort((a, b) => new Date(a.reported_at) - new Date(b.reported_at))
     .slice(0, 5);
   $("#urgent-requests").innerHTML = urgent.map(r => requestItemHtml(r, { highlightUrgent: true, showDetails: true })).join("")
-    || emptyHtml("Nothing outstanding. Every purifier has a bottle.");
+    || emptyHtml("Хүлээгдэж буй зүйл алга. Бүх цэвэршүүлэгч савтай байна.");
 
   $("#activity-feed").innerHTML = state.activity.slice(0, 8).map(a => `
     <li>
       <span class="feed-dot dot-${a.tone}"></span>
       <span class="feed-text">${esc(a.text)}</span>
       <span class="feed-time">${timeAgo(a.at)}</span>
-    </li>`).join("") || `<li>${emptyHtml("No activity yet.")}</li>`;
+    </li>`).join("") || `<li>${emptyHtml("Үйл ажиллагаа одоогоор алга.")}</li>`;
 }
 
 function renderPurifiers() {
-  fillSelect("#purifier-facility-filter", facilityOptions(), "All facilities");
+  fillSelect("#purifier-facility-filter", facilityOptions(), "Бүх байгууллага");
 
   const query = $("#purifier-search").value.trim().toLowerCase();
   const status = $("#purifier-status-filter").value;
@@ -503,14 +569,14 @@ function renderPurifiers() {
   $("#purifier-table-body").innerHTML = matches.map(p => `
     <tr>
       <td class="id-cell" data-label="ID">${esc(p.id)}</td>
-      <td data-label="Name">${esc(p.name)}</td>
-      <td data-label="Facility">${esc(p.facility)}</td>
-      <td data-label="Location">${esc(p.location)}</td>
-      <td data-label="Status">${badge(p.status)}</td>
-      <td data-label="Last replacement">${formatDate(p.last_replacement_at)}</td>
+      <td data-label="Нэр">${esc(p.name)}</td>
+      <td data-label="Байгууллага">${esc(p.facility)}</td>
+      <td data-label="Байршил">${esc(p.location)}</td>
+      <td data-label="Төлөв">${badge(p.status)}</td>
+      <td data-label="Сүүлд солисон">${formatDate(p.last_replacement_at)}</td>
       <td class="row-actions">
-        ${p.status === "ready" ? `<button class="btn btn-secondary btn-sm" data-action="report-for" data-id="${p.id}">Report</button>` : ""}
-        <button class="btn btn-secondary btn-sm" data-action="view-purifier" data-id="${p.id}">View</button>
+        ${p.status === "ready" ? `<a class="btn btn-secondary btn-sm" href="requests.html?purifier=${encodeURIComponent(p.id)}">Мэдээлэх</a>` : ""}
+        <button class="btn btn-secondary btn-sm" type="button" data-action="view-purifier" data-id="${esc(p.id)}">Харах</button>
       </td>
     </tr>`).join("");
   $("#purifier-empty").hidden = matches.length > 0;
@@ -519,11 +585,22 @@ function renderPurifiers() {
 function renderRequestForm() {
   const select = $("#request-purifier");
   const previous = select.value;
-  select.innerHTML = `<option value="">Select a purifier…</option>` + state.purifiers.map(p => {
+  select.innerHTML = `<option value="">Цэвэршүүлэгч сонгох…</option>` + state.purifiers.map(p => {
     const open = getOpenRequestForPurifier(p.id);
-    return `<option value="${p.id}" ${open ? "disabled" : ""}>${esc(p.id)} – ${esc(p.name)} (${esc(p.facility)})${open ? " – request already open" : ""}</option>`;
+    return `<option value="${esc(p.id)}" ${open ? "disabled" : ""}>${esc(p.id)} – ${esc(p.name)} (${esc(p.facility)})${open ? " – хүсэлт нээлттэй" : ""}</option>`;
   }).join("");
   select.value = previous;
+  $("#request-reporter-name").textContent = currentUser().full_name;
+}
+
+// Lets purifiers.html link here with ?purifier=PUR-003 to pre-select a purifier
+function applyPurifierFromUrl() {
+  const select = $("#request-purifier");
+  const id = new URLSearchParams(window.location.search).get("purifier");
+  if (select && id && getPurifier(id) && !getOpenRequestForPurifier(id)) {
+    select.value = id;
+    select.focus();
+  }
 }
 
 function renderRequestList() {
@@ -535,19 +612,19 @@ function renderRequestList() {
   $("#request-list").innerHTML = requests.map(r => {
     const needsBottle = r.status === "needs_replacement" || r.status === "rejected";
     const action = needsBottle
-      ? `<button class="btn btn-primary btn-sm" data-action="mark-replaced" data-id="${r.id}">Mark as replaced</button>` : "";
+      ? `<button class="btn btn-primary btn-sm" type="button" data-action="mark-replaced" data-id="${esc(r.id)}">Сольсон гэж тэмдэглэх</button>` : "";
     return requestItemHtml(r, { showDetails: true, highlightUrgent: true, actionHtml: action });
-  }).join("") || emptyHtml("No requests match this filter.");
+  }).join("") || emptyHtml("Энэ шүүлтэд тохирох хүсэлт алга.");
 }
 
 function renderVerification() {
   const banner = $("#verification-role-banner");
   if (canVerify()) {
     banner.className = "role-banner is-allowed";
-    banner.innerHTML = `${icon("shield")}<span>You can approve or reject replacements, except ones you performed yourself.</span>`;
+    banner.innerHTML = `${icon("shield")}<span>Та солилтыг зөвшөөрөх эсвэл татгалзах боломжтой (өөрийн хийсэн солилтоос бусад).</span>`;
   } else {
     banner.className = "role-banner is-blocked";
-    banner.innerHTML = `${icon("info")}<span>Only verifiers and administrators can approve or reject. You are signed in as ${esc(ROLE_LABELS[currentUser().role])}.</span>`;
+    banner.innerHTML = `${icon("info")}<span>Зөвхөн баталгаажуулагч болон админ зөвшөөрөх, татгалзах эрхтэй. Таны эрх: ${esc(ROLE_LABELS[currentUser().role])}.</span>`;
   }
 
   const waiting = state.requests
@@ -560,18 +637,18 @@ function renderVerification() {
       <div class="card verify-card">
         <div class="verify-head"><h2>${esc(r.id)}</h2>${badge(r.status)}</div>
         <dl class="verify-grid">
-          <dt>Purifier</dt><dd>${esc(p.id)} · ${esc(p.name)}</dd>
-          <dt>Location</dt><dd>${esc(p.facility)} – ${esc(p.location)}</dd>
-          <dt>Replaced by</dt><dd>${esc(profileName(r.replaced_by))}</dd>
-          <dt>Replaced at</dt><dd>${formatDateTime(r.replaced_at)}</dd>
-          <dt>Notes</dt><dd>${esc(r.replacement_notes || "No notes")}</dd>
+          <dt>Цэвэршүүлэгч</dt><dd>${esc(p.id)} · ${esc(p.name)}</dd>
+          <dt>Байршил</dt><dd>${esc(p.facility)} – ${esc(p.location)}</dd>
+          <dt>Солигч</dt><dd>${esc(profileName(r.replaced_by))}</dd>
+          <dt>Солисон цаг</dt><dd>${formatDateTime(r.replaced_at)}</dd>
+          <dt>Тэмдэглэл</dt><dd>${esc(r.replacement_notes || "Тэмдэглэл алга")}</dd>
         </dl>
         <div class="verify-actions">
-          <button class="btn btn-danger" data-action="reject" data-id="${r.id}">Reject</button>
-          <button class="btn btn-success" data-action="approve" data-id="${r.id}">Approve</button>
+          <button class="btn btn-danger" type="button" data-action="reject" data-id="${esc(r.id)}">Татгалзах</button>
+          <button class="btn btn-success" type="button" data-action="approve" data-id="${esc(r.id)}">Зөвшөөрөх</button>
         </div>
       </div>`;
-  }).join("") || `<div class="card">${emptyHtml("No replacements are waiting for verification.")}</div>`;
+  }).join("") || `<div class="card">${emptyHtml("Баталгаажуулалт хүлээж буй солилт алга.")}</div>`;
 }
 
 // Requests shown in History: verified or rejected, after applying the filters
@@ -594,8 +671,8 @@ function getFilteredHistory() {
 }
 
 function renderHistory() {
-  fillSelect("#history-facility", facilityOptions(), "All facilities");
-  fillSelect("#history-purifier", state.purifiers.map(p => ({ value: p.id, label: `${p.id} – ${p.name}` })), "All purifiers");
+  fillSelect("#history-facility", facilityOptions(), "Бүх байгууллага");
+  fillSelect("#history-purifier", state.purifiers.map(p => ({ value: p.id, label: `${p.id} – ${p.name}` })), "Бүх цэвэршүүлэгч");
 
   const records = getFilteredHistory();
 
@@ -606,24 +683,24 @@ function renderHistory() {
   const average = records.length ? formatDuration(totalMs / records.length) : "—";
 
   $("#history-stats").innerHTML = [
-    { label: "Total replacements",     value: records.length, iconName: "history",  tone: "blue" },
-    { label: "Verification rate",      value: rate,           iconName: "shield",   tone: "green" },
-    { label: "Average time to replace", value: average,       iconName: "activity", tone: "violet" }
+    { label: "Нийт солилт",                value: records.length, iconName: "history",  tone: "blue" },
+    { label: "Баталгаажуулалтын хувь",     value: rate,           iconName: "shield",   tone: "green" },
+    { label: "Солих дундаж хугацаа",       value: average,        iconName: "activity", tone: "violet" }
   ].map(statCardHtml).join("");
 
   $("#history-table-body").innerHTML = records.map(r => {
     const p = getPurifier(r.purifier_id);
     return `
       <tr>
-        <td class="id-cell" data-label="Request">${esc(r.id)}</td>
-        <td data-label="Purifier"><div>${esc(p.name)}<span class="cell-sub">${esc(p.id)} · ${esc(p.facility)}, ${esc(p.location)}</span></div></td>
-        <td data-label="Reporter">${esc(profileName(r.reported_by))}</td>
-        <td data-label="Replaced by">${esc(profileName(r.replaced_by))}</td>
-        <td data-label="Verifier">${esc(profileName(r.verified_by))}</td>
-        <td data-label="Reported">${formatDateTime(r.reported_at)}</td>
-        <td data-label="Replaced">${formatDateTime(r.replaced_at)}</td>
-        <td data-label="Verified">${formatDateTime(r.verified_at)}</td>
-        <td data-label="Status">${badge(r.status)}</td>
+        <td class="id-cell" data-label="Хүсэлт">${esc(r.id)}</td>
+        <td data-label="Цэвэршүүлэгч"><div>${esc(p.name)}<span class="cell-sub">${esc(p.id)} · ${esc(p.facility)}, ${esc(p.location)}</span></div></td>
+        <td data-label="Мэдээлэгч">${esc(profileName(r.reported_by))}</td>
+        <td data-label="Солигч">${esc(profileName(r.replaced_by))}</td>
+        <td data-label="Баталгаажуулагч">${esc(profileName(r.verified_by))}</td>
+        <td data-label="Мэдээлсэн">${formatDateTime(r.reported_at)}</td>
+        <td data-label="Сольсон">${formatDateTime(r.replaced_at)}</td>
+        <td data-label="Шийдвэрлэсэн">${formatDateTime(r.verified_at)}</td>
+        <td data-label="Төлөв">${badge(r.status)}</td>
       </tr>`;
   }).join("");
   $("#history-empty").hidden = records.length > 0;
@@ -631,10 +708,7 @@ function renderHistory() {
 
 // Users page (admins only): everyone with an account and a dropdown to change their role
 function renderUsers() {
-  const body = $("#users-table-body");
-  if (!hasRole("admin")) { body.innerHTML = ""; return; }
-
-  body.innerHTML = [...state.profiles]
+  $("#users-table-body").innerHTML = [...state.profiles]
     .sort((a, b) => a.full_name.localeCompare(b.full_name))
     .map(profile => {
       const isSelf = profile.id === currentUserId;
@@ -643,60 +717,18 @@ function renderUsers() {
         .join("");
       return `
         <tr>
-          <td data-label="Name"><div>${esc(profile.full_name)}${isSelf ? '<span class="cell-sub">This is you</span>' : ""}</div></td>
-          <td data-label="Email">${esc(profile.email || "—")}</td>
-          <td data-label="Role">
-            <select class="role-select" data-user-id="${profile.id}" aria-label="Role for ${esc(profile.full_name)}"
-              ${isSelf ? 'disabled title="You can’t change your own role"' : ""}>${options}</select>
+          <td data-label="Нэр"><div>${esc(profile.full_name)}${isSelf ? '<span class="cell-sub">Энэ бол та</span>' : ""}</div></td>
+          <td data-label="Имэйл">${esc(profile.email || "—")}</td>
+          <td data-label="Эрх">
+            <select class="role-select" data-user-id="${profile.id}" aria-label="${esc(profile.full_name)}-ийн эрх"
+              ${isSelf ? 'disabled title="Өөрийн эрхийг өөрчлөх боломжгүй"' : ""}>${options}</select>
           </td>
-          <td data-label="Joined">${formatDate(profile.created_at)}</td>
+          <td data-label="Бүртгүүлсэн">${formatDate(profile.created_at)}</td>
         </tr>`;
     }).join("");
 }
 
-// Asks for confirmation, then saves the new role
-function handleRoleChange(event) {
-  const select = event.target.closest(".role-select");
-  if (!select) return;
-  const profile = state.profiles.find(p => p.id === select.dataset.userId);
-  const newRole = select.value;
-
-  openDialog({
-    title: "Change role",
-    body: `<p>Change <strong>${esc(profile.full_name)}</strong> from ${ROLE_LABELS[profile.role]} to <strong>${ROLE_LABELS[newRole]}</strong>?</p>
-           <p class="list-item-meta">The change applies the next time their screen refreshes.</p>`,
-    confirmText: "Change role",
-    async onConfirm() {
-      await updateProfileRole(profile.id, newRole);
-      await refreshData();
-      showToast(`${profile.full_name} is now ${ROLE_LABELS[newRole]}.`);
-    }
-  });
-}
-
 /* ---------- 8. Request actions ---------- */
-
-// Who may do what (the database enforces this too; these checks give friendly messages)
-const canAddPurifier = () => hasRole("staff", "verifier", "admin");
-
-function roleMessage(action) {
-  return `Only ${action} can do this. You are signed in as ${ROLE_LABELS[currentUser().role]}.`;
-}
-
-// A person may not verify a replacement they performed themselves
-function isOwnReplacement(request) {
-  const isOwn = request.replaced_by === currentUserId;
-  if (isOwn) showToast("You can’t verify a replacement you performed. Ask another verifier.", "error");
-  return isOwn;
-}
-
-function openReportForm(purifierId) {
-  showPage("requests");
-  const select = $("#request-purifier");
-  if (purifierId) select.value = purifierId;
-  select.focus();
-}
-
 async function handleRequestSubmit(event) {
   event.preventDefault();
   const form = event.target;
@@ -705,13 +737,13 @@ async function handleRequestSubmit(event) {
   setFieldError(select, "");
 
   if (!purifier) {
-    setFieldError(select, "Choose the purifier that needs a new bottle.");
+    setFieldError(select, "Шинэ сав шаардлагатай цэвэршүүлэгчээ сонгоно уу.");
     return;
   }
   // Friendly early check (the database also blocks duplicates)
   const existing = getOpenRequestForPurifier(purifier.id);
   if (existing) {
-    setFieldError(select, `${purifier.id} already has an open request (${existing.id}).`);
+    setFieldError(select, `${purifier.id} цэвэршүүлэгчид нээлттэй хүсэлт (${existing.id}) аль хэдийн байна.`);
     return;
   }
 
@@ -721,7 +753,7 @@ async function handleRequestSubmit(event) {
     const request = await insertRequest(purifier.id, $("#request-description").value.trim());
     await refreshData();
     form.reset();
-    showToast(`Request ${request.id} created for ${purifier.name}.`);
+    showToast(`${request.id} хүсэлт үүслээ: ${purifier.name}.`);
   } catch (error) {
     showToast(friendlyDbError(error), "error");
     await refreshData();
@@ -731,21 +763,20 @@ async function handleRequestSubmit(event) {
 }
 
 function openMarkReplaced(requestId) {
-  if (!requireRole(canReplace(), roleMessage("maintenance staff and administrators"))) return;
-  const request = getRequest(requestId);
-  const purifier = getPurifier(request.purifier_id);
+  if (!requireRole(canReplace(), roleMessage("засвар үйлчилгээний ажилтан болон админ"))) return;
+  const purifier = getPurifier(getRequest(requestId).purifier_id);
 
   openDialog({
-    title: "Mark bottle as replaced",
+    title: "Сав солисон гэж тэмдэглэх",
     body: `
       <p><strong>${esc(purifier.name)}</strong> · ${esc(purifier.facility)} – ${esc(purifier.location)}</p>
-      <p class="list-item-meta">Recorded as replaced by ${esc(currentUser().full_name)} just now.</p>
+      <p class="list-item-meta">Солигч: ${esc(currentUser().full_name)} (одоо бүртгэгдэнэ).</p>
       <div class="field" style="margin-top:14px">
-        <label for="replace-notes">Notes <span class="optional">(optional)</span></label>
-        <textarea id="replace-notes" rows="3" placeholder="For example: new 19 L bottle fitted, tap flushed."></textarea>
+        <label for="replace-notes">Тэмдэглэл <span class="optional">(заавал биш)</span></label>
+        <textarea id="replace-notes" rows="3" placeholder="Жишээ: 19 литрийн шинэ сав суулгаж, цоргыг зайлсан."></textarea>
         <span class="field-error"></span>
       </div>`,
-    confirmText: "Mark as replaced",
+    confirmText: "Сольсон гэж тэмдэглэх",
     async onConfirm() {
       const notes = $("#replace-notes").value.trim();
       await updateRequest(requestId, {
@@ -757,59 +788,67 @@ function openMarkReplaced(requestId) {
         verified_by: null, verified_at: null, verification_notes: null
       });
       await refreshData();
-      showToast(`${purifier.name} is now awaiting verification.`);
+      showToast(`${purifier.name} баталгаажуулалт хүлээж байна.`);
     }
   });
 }
 
 /* ---------- 9. Verification actions ---------- */
+
+// A person may not verify a replacement they performed themselves
+function isOwnReplacement(request) {
+  const isOwn = request.replaced_by === currentUserId;
+  if (isOwn) showToast("Өөрийн хийсэн солилтыг баталгаажуулах боломжгүй. Өөр баталгаажуулагчид хандана уу.", "error");
+  return isOwn;
+}
+
 function openApprove(requestId) {
-  if (!requireRole(canVerify(), roleMessage("verifiers and administrators"))) return;
+  if (!requireRole(canVerify(), roleMessage("баталгаажуулагч болон админ"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
   if (isOwnReplacement(request)) return;
 
   openDialog({
-    title: "Approve replacement",
-    body: `<p>Confirm that the new bottle on <strong>${esc(purifier.name)}</strong> (${esc(purifier.location)}) was fitted correctly.</p>
-           <p class="list-item-meta">The purifier will return to Ready to use.</p>`,
-    confirmText: "Approve",
+    title: "Солилтыг зөвшөөрөх",
+    body: `<p><strong>${esc(purifier.name)}</strong> (${esc(purifier.location)}) цэвэршүүлэгчийн шинэ савыг зөв суулгасныг баталгаажуулна уу.</p>
+           <p class="list-item-meta">Цэвэршүүлэгч «Ашиглахад бэлэн» төлөвт шилжинэ.</p>`,
+    confirmText: "Зөвшөөрөх",
     confirmClass: "btn-success",
     async onConfirm() {
       await updateRequest(requestId, {
         status: "verified",
         verified_by: currentUserId,
         verified_at: nowIso(),
-        verification_notes: "Approved"
+        verification_notes: "Зөвшөөрсөн"
       });
       await refreshData();
-      showToast(`${purifier.name} is ready to use.`);
+      showToast(`${purifier.name} ашиглахад бэлэн боллоо.`);
     }
   });
 }
 
 function openReject(requestId) {
-  if (!requireRole(canVerify(), roleMessage("verifiers and administrators"))) return;
+  if (!requireRole(canVerify(), roleMessage("баталгаажуулагч болон админ"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
   if (isOwnReplacement(request)) return;
 
   openDialog({
-    title: "Reject replacement",
+    title: "Солилтоос татгалзах",
     body: `
-      <p>Explain what is wrong with the replacement on <strong>${esc(purifier.name)}</strong>. Staff will see this reason.</p>
+      <p><strong>${esc(purifier.name)}</strong> цэвэршүүлэгчийн солилтод юу буруу байгааг тайлбарлана уу. Ажилтан энэ шалтгааныг харна.</p>
       <div class="field" style="margin-top:14px">
-        <label for="reject-reason">Reason</label>
+        <label for="reject-reason">Шалтгаан</label>
         <textarea id="reject-reason" rows="3"></textarea>
         <span class="field-error"></span>
       </div>`,
-    confirmText: "Reject",
+    confirmText: "Татгалзах",
     confirmClass: "btn-danger",
     async onConfirm() {
       const reasonInput = $("#reject-reason");
       const reason = reasonInput.value.trim();
       if (!reason) {
-        setFieldError(reasonInput, "Enter a reason so staff know what to fix.");
+        setFieldError(reasonInput, "Ажилтан юуг засахыг мэдэхийн тулд шалтгаанаа бичнэ үү.");
         return false;                       // keep the dialog open
       }
       await updateRequest(requestId, {
@@ -819,48 +858,49 @@ function openReject(requestId) {
         verification_notes: reason
       });
       await refreshData();
-      showToast(`Replacement rejected. ${purifier.name} needs attention.`, "error");
+      showToast(`Солилтоос татгалзлаа. ${purifier.name} анхаарал шаардлагатай.`, "error");
     }
   });
 }
 
-/* ---------- 10. Purifier actions ---------- */
+/* ---------- 10. Purifier, notification and user actions ---------- */
 function openAddPurifier() {
+  if (!requireRole(canAddPurifier(), roleMessage("ажилтан, баталгаажуулагч болон админ"))) return;
   const facilityList = [...new Set(state.purifiers.map(p => p.facility))]
     .map(f => `<option value="${esc(f)}"></option>`).join("");
 
   openDialog({
-    title: "Add purifier",
+    title: "Цэвэршүүлэгч нэмэх",
     body: `
-      <div class="field"><label for="new-name">Name</label>
-        <input type="text" id="new-name" placeholder="e.g. Science Lab Purifier"><span class="field-error"></span></div>
-      <div class="field"><label for="new-facility">Facility</label>
-        <input type="text" id="new-facility" list="facility-list" placeholder="Choose or type a facility">
+      <div class="field"><label for="new-name">Нэр</label>
+        <input type="text" id="new-name" placeholder="Жишээ: Лабораторийн цэвэршүүлэгч"><span class="field-error"></span></div>
+      <div class="field"><label for="new-facility">Байгууллага</label>
+        <input type="text" id="new-facility" list="facility-list" placeholder="Сонгох эсвэл бичих">
         <datalist id="facility-list">${facilityList}</datalist><span class="field-error"></span></div>
-      <div class="field"><label for="new-location">Specific location</label>
-        <input type="text" id="new-location" placeholder="e.g. Room 204, near the door"><span class="field-error"></span></div>`,
-    confirmText: "Add purifier",
+      <div class="field"><label for="new-location">Тодорхой байршил</label>
+        <input type="text" id="new-location" placeholder="Жишээ: 204 тоот өрөө, үүдний хажууд"><span class="field-error"></span></div>`,
+    confirmText: "Нэмэх",
     async onConfirm() {
       const nameInput = $("#new-name");
       const facilityInput = $("#new-facility");
       const locationInput = $("#new-location");
       let valid = true;
 
-      [[nameInput, "Enter a name for the purifier."],
-       [facilityInput, "Enter the facility name."],
-       [locationInput, "Enter where the purifier is located."]].forEach(([input, message]) => {
+      [[nameInput, "Цэвэршүүлэгчийн нэрийг оруулна уу."],
+       [facilityInput, "Байгууллагын нэрийг оруулна уу."],
+       [locationInput, "Байршлыг оруулна уу."]].forEach(([input, message]) => {
         const missing = input.value.trim() === "";
         setFieldError(input, missing ? message : "");
         if (missing) valid = false;
       });
-      if (!valid) { showToast("Fill in the highlighted fields.", "error"); return false; }
+      if (!valid) { showToast("Тодруулсан талбаруудыг бөглөнө үү.", "error"); return false; }
 
       const duplicate = state.purifiers.some(p =>
         p.facility.toLowerCase() === facilityInput.value.trim().toLowerCase() &&
         p.location.toLowerCase() === locationInput.value.trim().toLowerCase());
       if (duplicate) {
-        setFieldError(locationInput, "A purifier is already registered at this location.");
-        showToast("That location already has a purifier.", "error");
+        setFieldError(locationInput, "Энэ байршилд цэвэршүүлэгч аль хэдийн бүртгэгдсэн байна.");
+        showToast("Энэ байршилд цэвэршүүлэгч байна.", "error");
         return false;
       }
 
@@ -870,7 +910,7 @@ function openAddPurifier() {
         location: locationInput.value.trim()
       });
       await refreshData();
-      showToast(`${purifier.id} added: ${purifier.name}.`);
+      showToast(`${purifier.id} нэмэгдлээ: ${purifier.name}.`);
     }
   });
 }
@@ -883,11 +923,11 @@ function openPurifierDetails(purifierId) {
 
   openDialog({
     title: p.name,
-    body: row("ID", esc(p.id)) + row("Facility", esc(p.facility)) + row("Location", esc(p.location)) +
-          row("Status", badge(p.status)) + row("Last replacement", formatDate(p.last_replacement_at)) +
-          `<h3 class="detail-title">Maintenance requests</h3>` +
+    body: row("ID", esc(p.id)) + row("Байгууллага", esc(p.facility)) + row("Байршил", esc(p.location)) +
+          row("Төлөв", badge(p.status)) + row("Сүүлд солисон", formatDate(p.last_replacement_at)) +
+          `<h3 class="detail-title">Засвар үйлчилгээний хүсэлтүүд</h3>` +
           (requests.map(r => row(`${esc(r.id)} · ${formatDateTime(r.reported_at)}`, badge(r.status))).join("")
-            || `<p class="list-item-meta">No requests for this purifier yet.</p>`)
+            || `<p class="list-item-meta">Энэ цэвэршүүлэгчид хүсэлт одоогоор алга.</p>`)
   });
 }
 
@@ -895,47 +935,54 @@ function openNotifications() {
   const needsAttention = state.requests.filter(r => r.status === "needs_replacement" || r.status === "rejected").length;
   const awaiting = state.requests.filter(r => r.status === "awaiting_verification").length;
   const body = needsAttention + awaiting === 0
-    ? "<p>You’re all caught up. No outstanding requests.</p>"
-    : `<p><strong>${needsAttention}</strong> purifier(s) need a new bottle.</p>
-       <p><strong>${awaiting}</strong> replacement(s) are waiting for verification.</p>`;
-  openDialog({ title: "Notifications", body });
+    ? "<p>Бүх зүйл шийдэгдсэн. Хүлээгдэж буй хүсэлт алга.</p>"
+    : `<p><strong>${needsAttention}</strong> цэвэршүүлэгчийн сав солих шаардлагатай.</p>
+       <p><strong>${awaiting}</strong> солилт баталгаажуулалт хүлээж байна.</p>`;
+  openDialog({ title: "Мэдэгдэл", body });
 }
 
-/* ---------- 11. Navigation ---------- */
-function showPage(pageName) {
-  if (pageName === "users" && !hasRole("admin")) pageName = "dashboard";
-  document.querySelectorAll(".page").forEach(page => page.classList.toggle("active", page.id === `page-${pageName}`));
-  document.querySelectorAll(".nav-link").forEach(link => link.classList.toggle("active", link.dataset.page === pageName));
-  $("#page-title").textContent = PAGES[pageName].title;
-  $("#page-description").textContent = PAGES[pageName].description;
-  setSidebarOpen(false);
-  window.scrollTo(0, 0);
+// Users page: asks for confirmation, then saves the new role
+function handleRoleChange(event) {
+  const select = event.target.closest(".role-select");
+  if (!select) return;
+  const profile = state.profiles.find(p => p.id === select.dataset.userId);
+  const newRole = select.value;
+
+  openDialog({
+    title: "Эрх өөрчлөх",
+    body: `<p>Хэрэглэгч: <strong>${esc(profile.full_name)}</strong></p>
+           <p>Одоогийн эрх: ${ROLE_LABELS[profile.role]}</p>
+           <p>Шинэ эрх: <strong>${ROLE_LABELS[newRole]}</strong></p>
+           <p class="list-item-meta">Өөрчлөлт тухайн хэрэглэгчийн дэлгэц шинэчлэгдэх үед хүчинтэй болно.</p>`,
+    confirmText: "Эрх өөрчлөх",
+    async onConfirm() {
+      await updateProfileRole(profile.id, newRole);
+      await refreshData();
+      showToast(`${profile.full_name} одоо «${ROLE_LABELS[newRole]}» боллоо.`);
+    }
+  });
 }
 
-function setSidebarOpen(isOpen) {
-  $("#sidebar").classList.toggle("open", isOpen);
-  $("#sidebar-backdrop").classList.toggle("open", isOpen);
-}
-
-/* ---------- 12. Events & start-up ---------- */
+/* ---------- 11. Events & start-up ---------- */
 function handleActionClick(event) {
-  const element = event.target.closest("[data-action], [data-go]");
+  const element = event.target.closest("[data-action]");
   if (!element) return;
-  if (element.dataset.go) { showPage(element.dataset.go); return; }
 
   const id = element.dataset.id;
   const actions = {
-    "report-problem": () => openReportForm(""),
-    "report-for":     () => openReportForm(id),
-    "view-purifier":  () => openPurifierDetails(id),
-    "mark-replaced":  () => openMarkReplaced(id),
-    "approve":        () => openApprove(id),
-    "reject":         () => openReject(id)
+    "view-purifier": () => openPurifierDetails(id),
+    "add-purifier":  openAddPurifier,
+    "mark-replaced": () => openMarkReplaced(id),
+    "approve":       () => openApprove(id),
+    "reject":        () => openReject(id),
+    "notifications": openNotifications,
+    "open-menu":     () => setSidebarOpen(true),
+    "sign-out":      signOut
   };
   if (actions[element.dataset.action]) actions[element.dataset.action]();
 }
 
-// Handles Cancel / Close and the confirm button. Confirm handlers may be async:
+// Handles Цуцлах / Хаах and the confirm button. Confirm handlers may be async:
 // we disable the button while waiting, and keep the dialog open if the handler
 // returns false (validation failed) or throws (the database refused the change).
 async function handleDialogClick(event) {
@@ -963,77 +1010,87 @@ function clearHistoryFilters() {
   renderHistory();
 }
 
+// Each page only has some of these elements; on() skips the ones that are missing
 function bindEvents() {
-  // Login screen
-  $("#auth-form").addEventListener("submit", handleAuthSubmit);
-  $("#auth-switch-btn").addEventListener("click", () => setAuthMode(authMode === "signin" ? "signup" : "signin"));
+  // Login page
+  on("#auth-form", "submit", handleAuthSubmit);
+  on("#auth-switch-btn", "click", () => setAuthMode(authMode === "signin" ? "signup" : "signin"));
 
-  // Main app
-  document.querySelectorAll(".nav-link").forEach(link =>
-    link.addEventListener("click", () => showPage(link.dataset.page)));
+  // All app pages (menu, buttons and dialog use event delegation)
   document.addEventListener("click", handleActionClick);
-  $("#app-dialog").addEventListener("click", handleDialogClick);
+  on("#app-dialog", "click", handleDialogClick);
+  on("#sidebar-backdrop", "click", () => setSidebarOpen(false));
 
-  $("#menu-toggle").addEventListener("click", () => setSidebarOpen(true));
-  $("#sidebar-backdrop").addEventListener("click", () => setSidebarOpen(false));
-  $("#notification-btn").addEventListener("click", openNotifications);
-  $("#sign-out-btn").addEventListener("click", signOut);
-  $("#add-purifier-btn").addEventListener("click", () => {
-    if (requireRole(canAddPurifier(), roleMessage("maintenance staff, verifiers and administrators"))) openAddPurifier();
-  });
+  // Purifiers page
+  on("#purifier-search", "input", renderPurifiers);
+  on("#purifier-status-filter", "change", renderPurifiers);
+  on("#purifier-facility-filter", "change", renderPurifiers);
 
-  // Live search and filters
-  $("#purifier-search").addEventListener("input", renderPurifiers);
-  $("#purifier-status-filter").addEventListener("change", renderPurifiers);
-  $("#purifier-facility-filter").addEventListener("change", renderPurifiers);
-  $("#request-status-filter").addEventListener("change", renderRequestList);
+  // Requests page
+  on("#request-form", "submit", handleRequestSubmit);
+  on("#request-purifier", "change", event => setFieldError(event.target, ""));
+  on("#request-status-filter", "change", renderRequestList);
+
+  // History page
   ["#history-from", "#history-to", "#history-facility", "#history-purifier", "#history-status"]
-    .forEach(sel => $(sel).addEventListener("change", renderHistory));
-  $("#history-clear").addEventListener("click", clearHistoryFilters);
+    .forEach(sel => on(sel, "change", renderHistory));
+  on("#history-clear", "click", clearHistoryFilters);
 
-  // Users page: role dropdowns. Closing the dialog redraws the table, which resets
-  // a dropdown whose change was cancelled.
-  $("#users-table-body").addEventListener("change", handleRoleChange);
-  $("#app-dialog").addEventListener("close", renderUsers);
+  // Users page: closing the dialog redraws the table, which resets a dropdown whose change was cancelled
+  on("#users-table-body", "change", handleRoleChange);
+  on("#app-dialog", "close", () => { if (PAGE === "users" && currentUser()) renderUsers(); });
+}
 
-  // Request form
-  $("#request-form").addEventListener("submit", handleRequestSubmit);
-  $("#request-purifier").addEventListener("change", event => setFieldError(event.target, ""));
+// Decides what to do with the current login state:
+// login page + signed in  -> go to the dashboard
+// app page + signed out   -> go to the login page
+function routeBySession(session) {
+  if (PAGE === "login") {
+    if (session) window.location.replace("index.html");
+    return;
+  }
+  if (session) startApp(session.user);
+  else window.location.replace("login.html");
 }
 
 async function init() {
+  document.body.insertAdjacentHTML("afterbegin", SPRITE);
   bindEvents();
-  setAuthMode("signin");
+
+  if (PAGE === "login") {
+    setAuthMode("signin");
+    try {
+      // A message left by another page (e.g. "profile not found")
+      const saved = sessionStorage.getItem("aquatrack_login_message");
+      if (saved) { setAuthMessage(saved); sessionStorage.removeItem("aquatrack_login_message"); }
+    } catch (e) { /* ignore */ }
+  }
 
   // Stop early with a clear message if the keys have not been pasted in yet
   if (!supabaseConfigured) {
+    if (PAGE !== "login") { window.location.replace("login.html"); return; }
     $("#auth-setup-notice").hidden = false;
     $("#auth-submit").disabled = true;
-    showScreen("auth");
     return;
   }
 
   // Runs on page load (saved session), sign in and sign out.
   // setTimeout avoids a known Supabase deadlock when calling the database inside this callback.
   db.auth.onAuthStateChange((event, session) => {
-    setTimeout(() => {
-      if (session) startApp(session.user);
-      else showSignedOut();
-    }, 0);
+    setTimeout(() => routeBySession(session), 0);
   });
+  const { data } = await db.auth.getSession();   // backup in case the listener has not fired yet
+  routeBySession(data.session);
 
-  // Backup check in case the listener above has not fired yet
-  const { data } = await db.auth.getSession();
-  if (data.session) startApp(data.session.user);
-  else showSignedOut();
-
-  // Keep the screen fresh when other people make changes
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && activeUserId) refreshData();
-  });
-  setInterval(() => {
-    if (activeUserId && !document.hidden && !$("#app-dialog").open) refreshData();
-  }, 30000);
+  // Keep the screen fresh when other people make changes (app pages only)
+  if (PAGE !== "login") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && activeUserId) refreshData();
+    });
+    setInterval(() => {
+      if (activeUserId && !document.hidden && !$("#app-dialog").open) refreshData();
+    }, 30000);
+  }
 }
 
 init();
