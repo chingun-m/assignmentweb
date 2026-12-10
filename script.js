@@ -42,9 +42,9 @@ const ROLE_LABELS = {
 // One entry per page: its file, menu icon, title and short description
 const PAGES = {
   dashboard:    { file: "index.html",        icon: "dashboard", title: "Хяналтын самбар",   description: "Бүх байгууллагын цэвэршүүлэгчийн засвар үйлчилгээний тойм." },
-  purifiers:    { file: "purifiers.html",    icon: "purifier",  title: "Цэвэршүүлэгчид",    description: "Бүртгэлтэй бүх цэвэршүүлэгч болон тэдгээрийн одоогийн төлөв." },
+  purifiers:    { file: "purifiers.html",    icon: "purifier",  title: "Цэвэршүүлэгчид",    description: "Хариуцсан цэвэршүүлэгч болон тэдгээрийн одоогийн төлөв.", staffOrAdminOnly: true },
   requests:     { file: "requests.html",     icon: "clipboard", title: "Солих хүсэлт",      description: "Сав дууссан тухай мэдээлж, солилтыг бүртгэнэ." },
-  verification: { file: "verification.html", icon: "shield",    title: "Баталгаажуулалт",   description: "Хийгдсэн солилтыг шалгаж, зөвшөөрөх эсвэл татгалзана." },
+  verification: { file: "verification.html", icon: "shield",    title: "Баталгаажуулалт",   description: "Хийгдсэн солилтыг шалгаж, зөвшөөрөх эсвэл татгалзана.", adminOnly: true },
   history:      { file: "history.html",      icon: "history",   title: "Түүх ба тайлан",    description: "Дууссан болон татгалзсан хүсэлтүүд, статистик." },
   users:        { file: "users.html",        icon: "users",     title: "Хэрэглэгчид",       description: "Бүртгэлтэй хэрэглэгчдийг харж, эрхийг нь өөрчилнө.", adminOnly: true }
 };
@@ -90,7 +90,7 @@ const SPRITE = `<svg xmlns="http://www.w3.org/2000/svg" style="display:none" ari
 function renderShell() {
   const user = currentUser();
   const links = Object.entries(PAGES)
-    .filter(([, page]) => !page.adminOnly || user.role === "admin")
+    .filter(([, page]) => (!page.adminOnly || user.role === "admin") && (!page.staffOrAdminOnly || ["staff", "admin"].includes(user.role)))
     .map(([name, page]) => `
       <a class="nav-link ${name === PAGE ? "active" : ""}" href="${page.file}">
         ${icon(page.icon)}<span>${page.title}</span>
@@ -340,8 +340,10 @@ async function startApp(user) {
     // Signed in, but no profile row exists (the sign-up trigger from schema.sql is missing)
     return failStart("Таны профайл олдсонгүй. schema.sql бүрэн ажилласан эсэхийг шалгана уу.");
   }
-  // Only admins may open the Users page
-  if (PAGES[PAGE].adminOnly && currentUser().role !== "admin") {
+  // Enforce page access even when a user types a URL manually.
+  const role = currentUser().role;
+  if ((PAGES[PAGE].adminOnly && role !== "admin") ||
+      (PAGES[PAGE].staffOrAdminOnly && !["staff", "admin"].includes(role))) {
     goTo("index.html");
     return;
   }
@@ -400,7 +402,9 @@ async function loadData() {
 async function refreshData() {
   try {
     await loadData();
-    if (PAGES[PAGE].adminOnly && currentUser().role !== "admin") {
+    const role = currentUser().role;
+    if ((PAGES[PAGE].adminOnly && role !== "admin") ||
+        (PAGES[PAGE].staffOrAdminOnly && !["staff", "admin"].includes(role))) {
       goTo("index.html");
       return;
     }
@@ -428,6 +432,10 @@ async function insertPurifier(fields) {
 
 async function updateProfileRole(profileId, role) {
   return check(await db.from("profiles").update({ role }).eq("id", profileId).select().single());
+}
+
+async function assignPurifier(purifierId, userId) {
+  return check(await db.from("purifiers").update({ assigned_user_id: userId }).eq("id", purifierId).select().single());
 }
 
 /* ---------- 5. Small helpers, dialog & toast ---------- */
@@ -696,11 +704,13 @@ function renderPurifiers() {
       <td data-label="Нэр">${esc(p.name)}</td>
       <td data-label="Байгууллага">${esc(p.facility)}</td>
       <td data-label="Байршил">${esc(p.location)}</td>
+      <td data-label="Хариуцагч">${esc(profileName(p.assigned_user_id))}</td>
       <td data-label="Төлөв">${badge(p.status)}</td>
       <td data-label="Сүүлд солисон">${formatDate(p.last_replacement_at)}</td>
       <td class="row-actions">
         ${p.status === "ready" ? `<a class="btn btn-secondary btn-sm" href="requests.html?purifier=${encodeURIComponent(p.id)}">Мэдээлэх</a>` : ""}
         <button class="btn btn-secondary btn-sm" type="button" data-action="view-purifier" data-id="${esc(p.id)}">Харах</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-action="assign-purifier" data-id="${esc(p.id)}">Хариуцагч</button>
       </td>
     </tr>`).join("");
   $("#purifier-empty").hidden = matches.length > 0;
@@ -735,7 +745,7 @@ function renderRequestList() {
 
   $("#request-list").innerHTML = requests.map(r => {
     const needsBottle = r.status === "needs_replacement" || r.status === "rejected";
-    const action = needsBottle
+    const action = needsBottle && canReplace()
       ? `<button class="btn btn-primary btn-sm" type="button" data-action="mark-replaced" data-id="${esc(r.id)}">Сольсон гэж тэмдэглэх</button>` : "";
     return requestItemHtml(r, { showDetails: true, highlightUrgent: true, actionHtml: action });
   }).join("") || emptyHtml("Энэ шүүлтэд тохирох хүсэлт алга.");
@@ -860,8 +870,8 @@ async function handleRequestSubmit(event) {
   const purifier = getPurifier(select.value);
   setFieldError(select, "");
 
-  if (!purifier) {
-    setFieldError(select, "Шинэ сав шаардлагатай цэвэршүүлэгчээ сонгоно уу.");
+  if (!purifier || (currentUser().role === "user" && purifier.assigned_user_id !== currentUserId)) {
+    setFieldError(select, "Зөвхөн өөрт тань хуваарилсан цэвэршүүлэгчийн хүсэлт илгээх боломжтой.");
     return;
   }
   // Friendly early check (the database also blocks duplicates)
@@ -993,17 +1003,21 @@ function openAddPurifier() {
         <input type="text" id="new-facility" list="facility-list" placeholder="Сонгох эсвэл бичих">
         <datalist id="facility-list">${facilityList}</datalist><span class="field-error"></span></div>
       <div class="field"><label for="new-location">Тодорхой байршил</label>
-        <input type="text" id="new-location" placeholder="Жишээ: 204 тоот өрөө, үүдний хажууд"><span class="field-error"></span></div>`,
+        <input type="text" id="new-location" placeholder="Жишээ: 204 тоот өрөө, үүдний хажууд"><span class="field-error"></span></div>
+      <div class="field"><label for="new-assigned-user">Хариуцах хэрэглэгч</label>
+        <select id="new-assigned-user"><option value="">Хэрэглэгч сонгох…</option>${state.profiles.filter(profile => profile.role === "user").map(profile => `<option value="${esc(profile.id)}">${esc(profile.full_name)} · ${esc(profile.email || "имэйлгүй")}</option>`).join("")}</select><span class="field-error"></span></div>`,
     confirmText: "Нэмэх",
     async onConfirm() {
       const nameInput = $("#new-name");
       const facilityInput = $("#new-facility");
       const locationInput = $("#new-location");
+      const assignedInput = $("#new-assigned-user");
       let valid = true;
 
       [[nameInput, "Цэвэршүүлэгчийн нэрийг оруулна уу."],
        [facilityInput, "Байгууллагын нэрийг оруулна уу."],
-       [locationInput, "Байршлыг оруулна уу."]].forEach(([input, message]) => {
+       [locationInput, "Байршлыг оруулна уу."],
+       [assignedInput, "Хариуцах хэрэглэгчийг сонгоно уу."]].forEach(([input, message]) => {
         const missing = input.value.trim() === "";
         setFieldError(input, missing ? message : "");
         if (missing) valid = false;
@@ -1022,10 +1036,33 @@ function openAddPurifier() {
       const purifier = await insertPurifier({
         name: nameInput.value.trim(),
         facility: facilityInput.value.trim(),
-        location: locationInput.value.trim()
+        location: locationInput.value.trim(),
+        assigned_user_id: assignedInput.value
       });
       await refreshData();
       showToast(`${purifier.id} нэмэгдлээ: ${purifier.name}.`);
+    }
+  });
+}
+
+function openAssignPurifier(purifierId) {
+  if (!requireRole(canAddPurifier(), roleMessage("засвар үйлчилгээний ажилтан болон админ"))) return;
+  const purifier = getPurifier(purifierId);
+  if (!purifier) return;
+  const users = state.profiles.filter(profile => profile.role === "user");
+  openDialog({
+    title: "Цэвэршүүлэгчийн хариуцагч өөрчлөх",
+    body: `<p><strong>${esc(purifier.name)}</strong> · ${esc(purifier.facility)} – ${esc(purifier.location)}</p>
+      <div class="field"><label for="assigned-user-select">Хариуцах хэрэглэгч</label>
+        <select id="assigned-user-select"><option value="">Хэрэглэгч сонгох…</option>${users.map(profile => `<option value="${esc(profile.id)}" ${profile.id === purifier.assigned_user_id ? "selected" : ""}>${esc(profile.full_name)} · ${esc(profile.email || "имэйлгүй")}</option>`).join("")}</select>
+        <span class="field-error"></span></div>`,
+    confirmText: "Хадгалах",
+    async onConfirm() {
+      const select = $("#assigned-user-select");
+      if (!select.value) { setFieldError(select, "Хариуцах хэрэглэгчийг сонгоно уу."); return false; }
+      await assignPurifier(purifierId, select.value);
+      await refreshData();
+      showToast(`${purifier.name} цэвэршүүлэгчийн хариуцагч шинэчлэгдлээ.`);
     }
   });
 }
@@ -1086,6 +1123,7 @@ function handleActionClick(event) {
   const id = element.dataset.id;
   const actions = {
     "view-purifier": () => openPurifierDetails(id),
+    "assign-purifier": () => openAssignPurifier(id),
     "add-purifier":  openAddPurifier,
     "mark-replaced": () => openMarkReplaced(id),
     "approve":       () => openApprove(id),
