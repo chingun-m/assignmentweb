@@ -1,11 +1,6 @@
 "use strict";
 
 /* =========================================================
-   AquaTrack – script.js (multi-page, Mongolian)
-   Every HTML page loads this same file. It reads
-   <body data-page="..."> to know which page it is on.
-
-   Sections:
    1 Constants & text      5 Dialog & toast        9 Verification actions
    2 Page shell (menu)     6 Rendering helpers     10 Purifier & user actions
    3 Authentication        7 Page renderers        11 Events & start-up
@@ -13,8 +8,8 @@
    ========================================================= */
 
 /* ---------- 1. Constants & text ---------- */
-const PAGE = document.body.dataset.page;      // "login", "dashboard", "purifiers", ...
-const URGENT_AFTER_HOURS = 24;                // open requests older than this are highlighted
+const PAGE = document.body.dataset.page;
+const URGENT_AFTER_HOURS = 24;
 
 const STATUS_LABELS = {
   ready: "Ашиглахад бэлэн",
@@ -30,7 +25,6 @@ const BADGE_CLASS = {
   verified: "badge-verified",
   rejected: "badge-rejected"
 };
-// A request is "open" until an admin approves it. Rejected requests stay open.
 const OPEN_STATUSES = ["needs_replacement", "awaiting_verification", "rejected"];
 
 const ROLE_LABELS = {
@@ -39,18 +33,20 @@ const ROLE_LABELS = {
   admin: "Админ"
 };
 
-// One entry per page: its file, menu icon, title and short description
 const PAGES = {
   dashboard:    { file: "index.html",        icon: "dashboard", title: "Хяналтын самбар",   description: "Бүх байгууллагын цэвэршүүлэгчийн засвар үйлчилгээний тойм." },
   purifiers:    { file: "purifiers.html",    icon: "purifier",  title: "Цэвэршүүлэгчид",    description: "Хариуцсан цэвэршүүлэгч болон тэдгээрийн одоогийн төлөв.", staffOrAdminOnly: true },
   requests:     { file: "requests.html",     icon: "clipboard", title: "Солих хүсэлт",      description: "Сав дууссан тухай мэдээлж, солилтыг бүртгэнэ." },
   verification: { file: "verification.html", icon: "shield",    title: "Баталгаажуулалт",   description: "Хийгдсэн солилтыг шалгаж, зөвшөөрөх эсвэл татгалзана.", adminOnly: true },
   history:      { file: "history.html",      icon: "history",   title: "Түүх ба тайлан",    description: "Дууссан болон татгалзсан хүсэлтүүд, статистик." },
-  users:        { file: "users.html",        icon: "users",     title: "Хэрэглэгчид",       description: "Бүртгэлтэй хэрэглэгчдийг харж, эрхийг нь өөрчилнө.", adminOnly: true }
+  users:        { file: "users.html",        icon: "users",     title: "Хэрэглэгчид",       description: "Бүртгэлтэй хэрэглэгчдийг харж, эрхийг нь өөрчилнө.", adminOnly: true },
+  locations:    { file: "locations.html",    icon: "pin",       title: "Байршлын хүсэлт",    description: "Байршлаа газрын зураг дээр тэмдэглэж, админаар батлуулна.", userOrAdminOnly: true }
 };
 
-// Everything shown on screen comes from this one object (loaded from Supabase)
-let state = { profiles: [], purifiers: [], requests: [], activity: [] };
+let state = { profiles: [], purifiers: [], requests: [], activity: [], locations: [] };
+let selectedLocation = null;
+let locationMap = null;
+let locationMarker = null;
 let currentUserId = null;      // id of the signed-in user (matches profiles.id)
 let activeUserId = null;       // prevents starting the app twice for the same user
 let authMode = "signin";       // login page mode: "signin" or "signup"
@@ -60,7 +56,6 @@ let recoveryMode = false;      // true while the person is choosing a new passwo
 let passwordResetComplete = false; // keeps auth events from redirecting after a successful reset
 let dialogConfirmHandler = null;
 
-// Icons are drawn once here and injected into every page (Lucide-style paths)
 const ICON_PATHS = {
   droplet: '<path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/>',
   dashboard: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
@@ -78,6 +73,7 @@ const ICON_PATHS = {
   activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.48 12H2"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  pin: '<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>'
 };
 const SPRITE = `<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">${
@@ -85,12 +81,10 @@ const SPRITE = `<svg xmlns="http://www.w3.org/2000/svg" style="display:none" ari
 }</svg>`;
 
 /* ---------- 2. Page shell (sidebar and top bar) ---------- */
-// Every app page has empty #sidebar and #topbar elements. This fills them in,
-// so the menu is written once here instead of being copied into six HTML files.
 function renderShell() {
   const user = currentUser();
   const links = Object.entries(PAGES)
-    .filter(([, page]) => (!page.adminOnly || user.role === "admin") && (!page.staffOrAdminOnly || ["staff", "admin"].includes(user.role)))
+    .filter(([, page]) => (!page.adminOnly || user.role === "admin") && (!page.staffOrAdminOnly || ["staff", "admin"].includes(user.role)) && (!page.userOrAdminOnly || ["user", "admin"].includes(user.role)))
     .map(([name, page]) => `
       <a class="nav-link ${name === PAGE ? "active" : ""}" href="${page.file}">
         ${icon(page.icon)}<span>${page.title}</span>
@@ -137,7 +131,6 @@ function setAuthMessage(text, type = "error") {
   message.classList.toggle("info", type === "info");
 }
 
-// Text for each mode of the login card
 const AUTH_TEXT = {
   signin: {
     title: "Нэвтрэх", submit: "Нэвтрэх",
@@ -161,7 +154,6 @@ const AUTH_TEXT = {
   }
 };
 
-// Switches the login card between sign in, sign up, forgot password and new password
 function setAuthMode(mode) {
   authMode = mode;
   const text = AUTH_TEXT[mode];
@@ -183,7 +175,6 @@ function setAuthMode(mode) {
   setAuthMessage("");
 }
 
-// Turns Supabase's technical (English) messages into plain Mongolian
 function friendlyAuthError(error) {
   const text = (error.message || "").toLowerCase();
   if (text.includes("invalid login")) return "Имэйл эсвэл нууц үг буруу байна.";
@@ -274,7 +265,6 @@ async function signOut() {
   window.location.replace("login.html");
 }
 
-// Deletes the login that Supabase keeps in this browser (stored under a key like "sb-xxxx-auth-token")
 function forgetSavedLogin() {
   try {
     Object.keys(localStorage)
@@ -283,15 +273,12 @@ function forgetSavedLogin() {
   } catch (e) { /* storage not available */ }
 }
 
-// Rejects if a promise takes too long, so a page can never sit on "loading" forever
 function withTimeout(promise, ms) {
   const timer = new Promise((_, reject) =>
     setTimeout(() => reject(new Error("Сервер хариу өгсөнгүй. Интернэт холболтоо шалгана уу.")), ms));
   return Promise.race([promise, timer]);
 }
 
-// Moves to another page, with a safety brake: if the app keeps bouncing between pages
-// (a "redirect loop"), stop after a few tries and explain instead of reloading forever.
 function goTo(url) {
   if (redirecting) return;
   let info = { count: 0, time: Date.now() };
@@ -314,7 +301,6 @@ function showRedirectLoop(url) {
   else showStartError(message);
 }
 
-// Shows a problem on the loading screen (instead of redirecting, which could loop forever)
 function showStartError(message) {
   $("#loading-screen").innerHTML = `
     <span class="brand-mark">${icon("alert")}</span>
@@ -325,7 +311,6 @@ function showStartError(message) {
     </div>`;
 }
 
-// Called on every app page once we know someone is signed in
 async function startApp(user) {
   if (activeUserId === user.id) return;     // already running for this user
   activeUserId = user.id;
@@ -343,7 +328,8 @@ async function startApp(user) {
   // Enforce page access even when a user types a URL manually.
   const role = currentUser().role;
   if ((PAGES[PAGE].adminOnly && role !== "admin") ||
-      (PAGES[PAGE].staffOrAdminOnly && !["staff", "admin"].includes(role))) {
+      (PAGES[PAGE].staffOrAdminOnly && !["staff", "admin"].includes(role)) ||
+      (PAGES[PAGE].userOrAdminOnly && !["user", "admin"].includes(role))) {
     goTo("index.html");
     return;
   }
@@ -353,13 +339,13 @@ async function startApp(user) {
     applyPurifierFromUrl();
     $("#loading-screen").hidden = true;
     $("#app").hidden = false;
+    if (PAGE === "locations") loadGoogleMap();
   } catch (error) {
     console.error(error);
     showStartError(`Хуудсыг зурахад алдаа гарлаа: ${error.message}`);
   }
 }
 
-// Sign out and go to the login page, which shows the message
 async function failStart(message) {
   try { sessionStorage.setItem("aquatrack_login_message", message); } catch (e) { /* ignore */ }
   forgetSavedLogin();
@@ -368,7 +354,6 @@ async function failStart(message) {
 
 /* ---------- 4. Data access layer (all Supabase queries live here) ---------- */
 
-// Supabase returns { data, error }. This throws the error so callers can use try/catch.
 function check(result) {
   if (result.error) throw result.error;
   return result.data;
@@ -382,7 +367,6 @@ function friendlyDbError(error) {
   return error.message || "Алдаа гарлаа. Дахин оролдоно уу.";
 }
 
-// Reads every table into `state`
 async function loadData() {
   const [profiles, purifiers, requests, activity] = await Promise.all([
     db.from("profiles").select("*"),
@@ -394,17 +378,23 @@ async function loadData() {
     profiles: check(profiles),
     purifiers: check(purifiers),
     requests: check(requests),
-    activity: check(activity)
+    activity: check(activity),
+    locations: []
   };
+  // Location submissions are an optional feature until location-migration.sql is applied.
+  try {
+    const locations = await db.from("location_submissions").select("*").order("created_at", { ascending: false });
+    if (!locations.error) state.locations = locations.data || [];
+  } catch (error) { console.warn("Location submissions are not configured yet.", error); }
 }
 
-// Reload from the database and redraw. Used after every change, and on a timer.
 async function refreshData() {
   try {
     await loadData();
     const role = currentUser().role;
     if ((PAGES[PAGE].adminOnly && role !== "admin") ||
-        (PAGES[PAGE].staffOrAdminOnly && !["staff", "admin"].includes(role))) {
+        (PAGES[PAGE].staffOrAdminOnly && !["staff", "admin"].includes(role)) ||
+        (PAGES[PAGE].userOrAdminOnly && !["user", "admin"].includes(role))) {
       goTo("index.html");
       return;
     }
@@ -414,7 +404,6 @@ async function refreshData() {
   }
 }
 
-// One function per kind of change. The database sets ids and statuses.
 async function insertRequest(purifierId, description) {
   return check(await db.from("replacement_requests")
     .insert({ purifier_id: purifierId, reported_by: currentUserId, description: description || null })
@@ -441,13 +430,11 @@ async function assignPurifier(purifierId, userId) {
 /* ---------- 5. Small helpers, dialog & toast ---------- */
 const $ = (selector, root = document) => root.querySelector(selector);
 
-// Same as addEventListener, but quietly does nothing if this page does not have the element
 function on(selector, eventName, handler) {
   const element = $(selector);
   if (element) element.addEventListener(eventName, handler);
 }
 
-// Escape text before putting it in HTML so user input can never inject markup
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, c => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
@@ -462,7 +449,6 @@ function nowIso() { return new Date().toISOString(); }
 
 const pad = number => String(number).padStart(2, "0");
 
-// Dates use the numeric style common in Mongolia: 2026-12-09 and 12-09 14:05
 function formatDate(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -505,7 +491,6 @@ const isOpen = request => OPEN_STATUSES.includes(request.status);
 const getOpenRequestForPurifier = purifierId =>
   state.requests.find(r => r.purifier_id === purifierId && isOpen(r));
 
-// Who may do what (the database enforces this too; these checks give friendly messages)
 const hasRole = (...roles) => Boolean(currentUser()) && roles.includes(currentUser().role);
 const canReplace = () => hasRole("staff");
 const canVerify = () => hasRole("admin");
@@ -532,7 +517,6 @@ function showToast(message, type = "success") {
   setTimeout(() => toast.remove(), 3500);
 }
 
-// Opens the shared dialog. onConfirm may return false to keep the dialog open (e.g. validation failed).
 function openDialog({ title, body, confirmText = null, confirmClass = "btn-primary", onConfirm = null }) {
   $("#dialog-content").innerHTML = `
     <div class="dialog-head">
@@ -556,7 +540,6 @@ function closeDialog() {
   dialogConfirmHandler = null;
 }
 
-// Shows or clears the red error text under a form field
 function setFieldError(input, message) {
   input.closest(".field").querySelector(".field-error").textContent = message || "";
   input.classList.toggle("invalid", Boolean(message));
@@ -575,7 +558,6 @@ function statCardHtml({ label, value, iconName, tone }) {
     </div>`;
 }
 
-// The most relevant timestamp for a request, depending on where it is in the workflow
 function latestEvent(request) {
   if (request.status === "verified") return { label: "Баталгаажуулсан", iso: request.verified_at, by: request.verified_by };
   if (request.status === "rejected") return { label: "Татгалзсан", iso: request.verified_at, by: request.verified_by };
@@ -588,7 +570,6 @@ function isUrgent(request) {
   return request.status !== "awaiting_verification" && isOpen(request) && hoursOpen > URGENT_AFTER_HOURS;
 }
 
-// One row used in the dashboard lists and the requests page
 function requestItemHtml(request, { highlightUrgent = false, showDetails = false, actionHtml = "" } = {}) {
   const purifier = getPurifier(request.purifier_id);
   const event = latestEvent(request);
@@ -611,7 +592,6 @@ function requestItemHtml(request, { highlightUrgent = false, showDetails = false
     </div>`;
 }
 
-// Fills a <select> with an "All" option plus the given options, keeping the current choice
 function fillSelect(selector, options, allLabel) {
   const select = $(selector);
   const previous = select.value;
@@ -626,7 +606,6 @@ function facilityOptions() {
 }
 
 /* ---------- 7. Page renderers ---------- */
-// Draws the menu and the content of the page we are on (each page has its own renderer)
 function renderAll() {
   renderShell();
   renderBadges();
@@ -636,12 +615,12 @@ function renderAll() {
     requests: () => { renderRequestForm(); renderRequestList(); },
     verification: renderVerification,
     history: renderHistory,
-    users: renderUsers
+    users: renderUsers,
+    locations: renderLocations
   };
   pageRenderers[PAGE]();
 }
 
-// Notification counts in the sidebar and the bell icon
 function renderBadges() {
   const needsAttention = state.requests.filter(r => r.status === "needs_replacement" || r.status === "rejected").length;
   const awaiting = state.requests.filter(r => r.status === "awaiting_verification").length;
@@ -727,7 +706,6 @@ function renderRequestForm() {
   $("#request-reporter-name").textContent = currentUser().full_name;
 }
 
-// Lets purifiers.html link here with ?purifier=PUR-003 to pre-select a purifier
 function applyPurifierFromUrl() {
   const select = $("#request-purifier");
   const id = new URLSearchParams(window.location.search).get("purifier");
@@ -785,7 +763,6 @@ function renderVerification() {
   }).join("") || `<div class="card">${emptyHtml("Баталгаажуулалт хүлээж буй солилт алга.")}</div>`;
 }
 
-// Requests shown in History: verified or rejected, after applying the filters
 function getFilteredHistory() {
   const from = $("#history-from").value;
   const to = $("#history-to").value;
@@ -840,7 +817,6 @@ function renderHistory() {
   $("#history-empty").hidden = records.length > 0;
 }
 
-// Users page (admins only): everyone with an account and a dropdown to change their role
 function renderUsers() {
   $("#users-table-body").innerHTML = [...state.profiles]
     .sort((a, b) => a.full_name.localeCompare(b.full_name))
@@ -862,6 +838,127 @@ function renderUsers() {
     }).join("");
 }
 
+/* ---------- Location submission and admin review ---------- */
+function renderLocations() {
+  const admin = currentUser().role === "admin";
+  const formPanel = $("#location-form-panel");
+  const reviewPanel = $("#location-review-panel");
+  if (formPanel) formPanel.hidden = admin;
+  if (reviewPanel) reviewPanel.hidden = !admin;
+
+  if (admin) {
+    const rows = state.locations;
+    $("#location-review-list").innerHTML = rows.map(item => {
+      const statusText = item.status === "approved" ? "Батлагдсан" : item.status === "rejected" ? "Татгалзсан" : "Хүлээгдэж буй";
+      const badgeClass = item.status === "approved" ? "badge-verified" : item.status === "rejected" ? "badge-needs" : "badge-awaiting";
+      return `<article class="card location-review-card">
+        <div class="verify-head"><h2>${esc(profileName(item.user_id))}</h2><span class="badge ${badgeClass}">${statusText}</span></div>
+        <p class="list-item-meta">Илгээсэн: ${formatDateTime(item.created_at)} · ${Number(item.latitude).toFixed(6)}, ${Number(item.longitude).toFixed(6)}</p>
+        <p>${esc(item.details || "Нэмэлт мэдээлэл оруулаагүй.")}</p>
+        <p><a target="_blank" rel="noopener" href="https://www.google.com/maps?q=${encodeURIComponent(item.latitude)},${encodeURIComponent(item.longitude)}">Google Maps дээр харах ↗</a></p>
+        ${item.review_note ? `<p class="list-item-meta">Админы тайлбар: ${esc(item.review_note)}</p>` : ""}
+        ${item.status === "pending" ? `<div class="verify-actions"><button class="btn btn-danger" type="button" data-action="reject-location" data-id="${esc(item.id)}">Татгалзах</button><button class="btn btn-success" type="button" data-action="approve-location" data-id="${esc(item.id)}">Батлах</button></div>` : ""}
+      </article>`;
+    }).join("") || `<div class="card">${emptyHtml("Одоогоор байршлын хүсэлт алга.")}</div>`;
+    return;
+  }
+
+  const mine = state.locations.filter(item => item.user_id === currentUserId);
+  const pending = mine.find(item => item.status === "pending");
+  const latest = mine[0];
+  const statusEl = $("#location-current-status");
+  if (statusEl) {
+    statusEl.innerHTML = pending
+      ? `<div class="role-banner is-blocked">Таны байршлын хүсэлт админы баталгаажуулалтыг хүлээж байна.</div>`
+      : latest?.status === "approved"
+        ? `<div class="role-banner is-allowed">Таны байршил батлагдсан. Шинэ байршил илгээвэл дахин баталгаажуулна.</div>`
+        : latest?.status === "rejected"
+          ? `<div class="role-banner is-blocked">Сүүлийн хүсэлт татгалзсан. Та байршлаа засаж дахин илгээж болно.${latest.review_note ? ` <br>Шалтгаан: ${esc(latest.review_note)}` : ""}</div>`
+          : "";
+  }
+  const submitButton = $("#location-submit");
+  if (submitButton) submitButton.disabled = Boolean(pending);
+  const latestDetails = $("#location-latest-details");
+  if (latestDetails && latest && latest.status !== "pending") {
+    latestDetails.innerHTML = `<p class="list-item-meta">Сүүлийн хүсэлт: ${formatDateTime(latest.created_at)} · ${Number(latest.latitude).toFixed(5)}, ${Number(latest.longitude).toFixed(5)}</p>`;
+  }
+}
+
+function loadGoogleMap() {
+  const mapElement = $("#location-map");
+  if (!mapElement || currentUser().role === "admin" || locationMap) return;
+  if (typeof GOOGLE_MAPS_API_KEY === "undefined" || !GOOGLE_MAPS_API_KEY || GOOGLE_MAPS_API_KEY.includes("PASTE_")) {
+    mapElement.innerHTML = `<div class="map-unconfigured"><strong>Google Maps тохируулаагүй байна.</strong><p>maps-config.js файлд Google Maps JavaScript API key нэмнэ үү.</p></div>`;
+    return;
+  }
+  window.initAquaTrackMap = function () {
+    const start = { lat: 47.9184, lng: 106.9177 };
+    locationMap = new google.maps.Map(mapElement, { center: start, zoom: 12, mapTypeControl: false, streetViewControl: false, fullscreenControl: true });
+    locationMarker = null;
+    const setPosition = position => {
+      selectedLocation = { latitude: position.lat(), longitude: position.lng() };
+      if (!locationMarker) locationMarker = new google.maps.Marker({ map: locationMap, position, draggable: true, title: "Таны сонгосон байршил" });
+      else locationMarker.setPosition(position);
+      $("#location-coordinates").textContent = `${selectedLocation.latitude.toFixed(6)}, ${selectedLocation.longitude.toFixed(6)}`;
+      $("#location-coordinates-value").value = `${selectedLocation.latitude},${selectedLocation.longitude}`;
+    };
+    locationMap.addListener("click", event => setPosition(event.latLng));
+    locationMap.addListener("click", () => { if (locationMarker && !locationMarker.__dragBound) { locationMarker.addListener("dragend", event => setPosition(event.latLng)); locationMarker.__dragBound = true; } });
+  };
+  const script = document.createElement("script");
+  script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(GOOGLE_MAPS_API_KEY)}&callback=initAquaTrackMap&loading=async`;
+  script.async = true;
+  script.onerror = () => { mapElement.innerHTML = `<div class="map-unconfigured">Google Maps ачаалж чадсангүй. API key болон billing тохиргоогоо шалгана уу.</div>`; };
+  document.head.appendChild(script);
+}
+
+async function handleLocationSubmit(event) {
+  event.preventDefault();
+  if (currentUser().role === "admin") return;
+  const details = $("#location-details").value.trim();
+  if (!selectedLocation) { showToast("Газрын зураг дээр байршлаа сонгоно уу.", "error"); return; }
+  const button = $("#location-submit");
+  button.disabled = true;
+  try {
+    const result = await db.from("location_submissions").insert({
+      user_id: currentUserId,
+      latitude: selectedLocation.latitude,
+      longitude: selectedLocation.longitude,
+      details: details || null,
+      status: "pending"
+    }).select().single();
+    check(result);
+    await refreshData();
+    $("#location-details").value = "";
+    showToast("Байршлын хүсэлт админ руу илгээгдлээ.");
+  } catch (error) {
+    showToast(friendlyDbError(error), "error");
+  } finally {
+    button.disabled = false;
+    renderLocations();
+  }
+}
+
+async function reviewLocation(id, status) {
+  if (currentUser().role !== "admin") { showToast("Зөвхөн админ байршил баталгаажуулна.", "error"); return; }
+  const item = state.locations.find(location => String(location.id) === String(id));
+  if (!item || item.status !== "pending") return;
+  let note = "";
+  if (status === "rejected") {
+    note = window.prompt("Татгалзсан шалтгаан (заавал биш):", "") || "";
+  }
+  try {
+    check(await db.from("location_submissions").update({
+      status,
+      reviewed_by: currentUserId,
+      reviewed_at: nowIso(),
+      review_note: note.trim() || null
+    }).eq("id", id).eq("status", "pending").select().single());
+    await refreshData();
+    showToast(status === "approved" ? "Байршлыг баталгаажууллаа." : "Байршлын хүсэлтээс татгалзлаа.");
+  } catch (error) { showToast(friendlyDbError(error), "error"); }
+}
+
 /* ---------- 8. Request actions ---------- */
 async function handleRequestSubmit(event) {
   event.preventDefault();
@@ -874,7 +971,6 @@ async function handleRequestSubmit(event) {
     setFieldError(select, "Зөвхөн өөрт тань хуваарилсан цэвэршүүлэгчийн хүсэлт илгээх боломжтой.");
     return;
   }
-  // Friendly early check (the database also blocks duplicates)
   const existing = getOpenRequestForPurifier(purifier.id);
   if (existing) {
     setFieldError(select, `${purifier.id} цэвэршүүлэгчид нээлттэй хүсэлт (${existing.id}) аль хэдийн байна.`);
@@ -1128,6 +1224,8 @@ function handleActionClick(event) {
     "mark-replaced": () => openMarkReplaced(id),
     "approve":       () => openApprove(id),
     "reject":        () => openReject(id),
+    "approve-location": () => reviewLocation(id, "approved"),
+    "reject-location": () => reviewLocation(id, "rejected"),
     "notifications": openNotifications,
     "open-menu":     () => setSidebarOpen(true),
     "sign-out":      signOut,
@@ -1187,6 +1285,9 @@ function bindEvents() {
   on("#purifier-status-filter", "change", renderPurifiers);
   on("#purifier-facility-filter", "change", renderPurifiers);
 
+  // Location page
+  on("#location-form", "submit", handleLocationSubmit);
+
   // Requests page
   on("#request-form", "submit", handleRequestSubmit);
   on("#request-purifier", "change", event => setFieldError(event.target, ""));
@@ -1216,6 +1317,13 @@ function routeBySession(session) {
     const sentHere = new URLSearchParams(window.location.search).has("noauth");
     if (sentHere && !loginAttempted) {
       setAuthMessage("Таны хөтөч нэвтрэлтийг хуудаснуудын хооронд хадгалахгүй байна. Файлыг давхар товшиж нээхийн оронд локал серверээр ажиллуулна уу: VS Code-ийн «Live Server» өргөтгөл, эсвэл хавтас дотроо терминалд «python -m http.server 8000» ажиллуулаад http://localhost:8000/login.html хаягаар орно уу.");
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const next = params.get("next");
+    // Only honor the local request-page redirect used by AquaTrack reminder emails.
+    if (next && /^requests\.html\?purifier=[^&]+$/.test(next)) {
+      goTo(next);
       return;
     }
     goTo("index.html");

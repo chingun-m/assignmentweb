@@ -20,8 +20,6 @@
 
       <h1 id="auth-title">Нэвтрэх</h1>
       <p class="auth-subtitle" id="auth-subtitle"></p>
-
-      <!-- Appears only if supabase-config.js still has the placeholder values -->
       <div class="auth-notice" id="auth-setup-notice" hidden>
         <strong>Supabase холбогдоогүй байна.</strong>
         <code>supabase-config.js</code> файлыг нээж, Project URL болон anon key-г оруулна уу.
@@ -58,7 +56,6 @@
     </div>
   </div>
 
-  <!-- Order matters: library first, then your keys, then the app -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
   <script src="supabase-config.js"></script>
   <script src="script.js"></script>

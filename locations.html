@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Байршлын хүсэлт – AquaTrack</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-page="locations">
+  <div class="loading-screen" id="loading-screen"><span class="brand-mark"><svg class="icon"><use href="#i-droplet"></use></svg></span><p>AquaTrack ачаалж байна…</p></div>
+  <div class="app" id="app" hidden>
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <main class="content">
+        <section class="page active">
+          <div id="location-form-panel" class="location-layout">
+            <div class="card location-map-card">
+              <div class="card-head"><h2>Байршлаа сонгоно уу</h2><span class="card-hint">Газрын зураг дээр дарж pin тавина</span></div>
+              <div id="location-map" class="location-map" role="application" aria-label="Байршил сонгох Google газрын зураг"></div>
+              <div class="map-coordinate-row"><span>Сонгосон координат</span><strong id="location-coordinates">Байршил сонгоогүй</strong></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h2>Байршлын мэдээлэл</h2></div>
+              <div id="location-current-status"></div>
+              <form id="location-form" novalidate>
+                <input id="location-coordinates-value" type="hidden" value="">
+                <div class="field"><label for="location-details">Нэмэлт мэдээлэл</label><textarea id="location-details" rows="6" maxlength="1500" placeholder="Дүүрэг, хороо, байр, орц, давхар, хаалганы код эсвэл олоход туслах тайлбар... "></textarea><span class="field-hint">Хүргэлт эсвэл үйлчилгээний ажилтан байршлыг тань олоход туслах мэдээлэл оруулна уу.</span></div>
+                <div id="location-latest-details"></div>
+                <button class="btn btn-primary" id="location-submit" type="submit">Байршил илгээх</button>
+              </form>
+            </div>
+          </div>
+          <div id="location-review-panel" hidden>
+            <div class="card location-admin-intro"><div class="card-head"><h2>Хэрэглэгчдийн байршлын хүсэлт</h2></div><p>Координат болон нэмэлт тайлбарыг шалгаад хүсэлтийг батлах эсвэл татгалзана уу.</p></div>
+            <div id="location-review-list" class="location-review-list"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <dialog id="app-dialog" class="dialog"><div id="dialog-content"></div></dialog>
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <script src="supabase-config.js"></script>
+  <script src="maps-config.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
