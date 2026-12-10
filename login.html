@@ -32,19 +32,26 @@
           <label for="auth-name">Бүтэн нэр</label>
           <input type="text" id="auth-name" autocomplete="name" placeholder="Жишээ: Болд Баатар">
         </div>
-        <div class="field">
+        <div class="field" id="auth-email-field">
           <label for="auth-email">Имэйл</label>
           <input type="email" id="auth-email" autocomplete="email" placeholder="ner@example.com">
         </div>
-        <div class="field">
-          <label for="auth-password">Нууц үг</label>
+        <div class="field" id="auth-password-field">
+          <label for="auth-password" id="auth-password-label">Нууц үг</label>
           <input type="password" id="auth-password" autocomplete="current-password" placeholder="Дор хаяж 6 тэмдэгт">
         </div>
+        <div class="field" id="auth-password2-field" hidden>
+          <label for="auth-password2">Нууц үгээ давтах</label>
+          <input type="password" id="auth-password2" autocomplete="new-password" placeholder="Нууц үгээ дахин оруулна уу">
+        </div>
+        <p class="auth-forgot" id="auth-forgot-row">
+          <button type="button" class="link-btn" id="auth-forgot-btn">Нууц үгээ мартсан уу?</button>
+        </p>
         <p class="auth-message" id="auth-message" role="alert"></p>
         <button class="btn btn-primary btn-block" id="auth-submit" type="submit">Нэвтрэх</button>
       </form>
 
-      <p class="auth-switch">
+      <p class="auth-switch" id="auth-switch-row">
         <span id="auth-switch-text">AquaTrack-д шинэ юу?</span>
         <button type="button" class="link-btn" id="auth-switch-btn">Бүртгүүлэх</button>
       </p>

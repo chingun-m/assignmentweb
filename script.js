@@ -30,13 +30,12 @@ const BADGE_CLASS = {
   verified: "badge-verified",
   rejected: "badge-rejected"
 };
-// A request is "open" until a verifier approves it. Rejected requests stay open.
+// A request is "open" until an admin approves it. Rejected requests stay open.
 const OPEN_STATUSES = ["needs_replacement", "awaiting_verification", "rejected"];
 
 const ROLE_LABELS = {
   user: "Хэрэглэгч",
   staff: "Засвар үйлчилгээний ажилтан",
-  verifier: "Баталгаажуулагч",
   admin: "Админ"
 };
 
@@ -55,6 +54,10 @@ let state = { profiles: [], purifiers: [], requests: [], activity: [] };
 let currentUserId = null;      // id of the signed-in user (matches profiles.id)
 let activeUserId = null;       // prevents starting the app twice for the same user
 let authMode = "signin";       // login page mode: "signin" or "signup"
+let loginAttempted = false;    // true once the login form was submitted on this page load
+let redirecting = false;       // set once we have started moving to another page
+let recoveryMode = false;      // true while the person is choosing a new password (reset link)
+let passwordResetComplete = false; // keeps auth events from redirecting after a successful reset
 let dialogConfirmHandler = null;
 
 // Icons are drawn once here and injected into every page (Lucide-style paths)
@@ -134,19 +137,49 @@ function setAuthMessage(text, type = "error") {
   message.classList.toggle("info", type === "info");
 }
 
-// Switches the login card between "Нэвтрэх" and "Бүртгүүлэх"
+// Text for each mode of the login card
+const AUTH_TEXT = {
+  signin: {
+    title: "Нэвтрэх", submit: "Нэвтрэх",
+    subtitle: "Цэвэршүүлэгчийн засвар үйлчилгээг удирдахын тулд нэвтэрнэ үү.",
+    switchText: "AquaTrack-д шинэ юу?", switchBtn: "Бүртгүүлэх"
+  },
+  signup: {
+    title: "Бүртгүүлэх", submit: "Бүртгэл үүсгэх",
+    subtitle: "Цэвэршүүлэгчийн асуудлыг мэдээлэх, хянахын тулд бүртгүүлнэ үү.",
+    switchText: "Бүртгэлтэй юу?", switchBtn: "Нэвтрэх"
+  },
+  forgot: {
+    title: "Нууц үг сэргээх", submit: "Холбоос илгээх",
+    subtitle: "Бүртгэлтэй имэйл хаягаа оруулна уу. Нууц үг шинэчлэх холбоос илгээнэ.",
+    switchText: "Нууц үгээ санаж байна уу?", switchBtn: "Нэвтрэх"
+  },
+  recovery: {
+    title: "Шинэ нууц үг", submit: "Нууц үг хадгалах",
+    subtitle: "Шинэ нууц үгээ оруулна уу.",
+    switchText: "", switchBtn: ""
+  }
+};
+
+// Switches the login card between sign in, sign up, forgot password and new password
 function setAuthMode(mode) {
   authMode = mode;
-  const signingUp = mode === "signup";
-  $("#auth-title").textContent = signingUp ? "Бүртгүүлэх" : "Нэвтрэх";
-  $("#auth-subtitle").textContent = signingUp
-    ? "Цэвэршүүлэгчийн асуудлыг мэдээлэх, хянахын тулд бүртгүүлнэ үү."
-    : "Цэвэршүүлэгчийн засвар үйлчилгээг удирдахын тулд нэвтэрнэ үү.";
-  $("#auth-submit").textContent = signingUp ? "Бүртгэл үүсгэх" : "Нэвтрэх";
-  $("#auth-switch-text").textContent = signingUp ? "Бүртгэлтэй юу?" : "AquaTrack-д шинэ юу?";
-  $("#auth-switch-btn").textContent = signingUp ? "Нэвтрэх" : "Бүртгүүлэх";
-  $("#auth-name-field").hidden = !signingUp;
-  $("#auth-password").autocomplete = signingUp ? "new-password" : "current-password";
+  const text = AUTH_TEXT[mode];
+  $("#auth-title").textContent = text.title;
+  $("#auth-subtitle").textContent = text.subtitle;
+  $("#auth-submit").textContent = text.submit;
+  $("#auth-switch-text").textContent = text.switchText;
+  $("#auth-switch-btn").textContent = text.switchBtn;
+  $("#auth-switch-row").hidden = mode === "recovery";
+
+  // Show only the fields each mode needs
+  $("#auth-name-field").hidden = mode !== "signup";
+  $("#auth-email-field").hidden = mode === "recovery";
+  $("#auth-password-field").hidden = mode === "forgot";
+  $("#auth-password2-field").hidden = mode !== "recovery";
+  $("#auth-forgot-row").hidden = mode !== "signin";
+  $("#auth-password-label").textContent = mode === "recovery" ? "Шинэ нууц үг" : "Нууц үг";
+  $("#auth-password").autocomplete = mode === "signin" ? "current-password" : "new-password";
   setAuthMessage("");
 }
 
@@ -158,6 +191,8 @@ function friendlyAuthError(error) {
   if (text.includes("not confirmed")) return "Эхлээд имэйлээ баталгаажуулна уу. Имэйл хайрцгаа шалгана уу.";
   if (text.includes("rate limit")) return "Хэт олон оролдлого хийлээ. Нэг минут хүлээгээд дахин оролдоно уу.";
   if (text.includes("at least")) return "Нууц үг дор хаяж 6 тэмдэгттэй байх ёстой.";
+  if (text.includes("different from the old")) return "Шинэ нууц үг хуучнаасаа өөр байх ёстой.";
+  if (text.includes("session missing")) return "Холбоосын хугацаа дууссан байна. Нууц үг сэргээх хүсэлтийг дахин илгээнэ үү.";
   return error.message || "Алдаа гарлаа. Дахин оролдоно уу.";
 }
 
@@ -166,20 +201,22 @@ async function handleAuthSubmit(event) {
   const name = $("#auth-name").value.trim();
   const email = $("#auth-email").value.trim();
   const password = $("#auth-password").value;
-  const signingUp = authMode === "signup";
+  const password2 = $("#auth-password2").value;
 
   // Basic checks before we contact the server
-  if (signingUp && !name) return setAuthMessage("Бүтэн нэрээ оруулна уу.");
-  if (!email.includes("@")) return setAuthMessage("Зөв имэйл хаяг оруулна уу.");
-  if (password.length < 6) return setAuthMessage("Нууц үг дор хаяж 6 тэмдэгттэй байх ёстой.");
+  if (authMode === "signup" && !name) return setAuthMessage("Бүтэн нэрээ оруулна уу.");
+  if (authMode !== "recovery" && !email.includes("@")) return setAuthMessage("Зөв имэйл хаяг оруулна уу.");
+  if (authMode !== "forgot" && password.length < 6) return setAuthMessage("Нууц үг дор хаяж 6 тэмдэгттэй байх ёстой.");
+  if (authMode === "recovery" && password !== password2) return setAuthMessage("Нууц үгнүүд таарахгүй байна.");
 
   setAuthMessage("");
+  loginAttempted = true;
   const button = $("#auth-submit");
   button.disabled = true;
   button.textContent = "Түр хүлээнэ үү…";
 
   try {
-    if (signingUp) {
+    if (authMode === "signup") {
       // full_name is picked up by the database trigger that creates the profile
       const { data, error } = await db.auth.signUp({ email, password, options: { data: { full_name: name } } });
       if (error) throw error;
@@ -189,7 +226,32 @@ async function handleAuthSubmit(event) {
         setAuthMessage("Бүртгэл үүслээ. Имэйлээ баталгаажуулаад дараа нь нэвтэрнэ үү.", "info");
       }
       // If a session came back, onAuthStateChange (section 11) takes them to the dashboard
+
+    } else if (authMode === "forgot") {
+      // Supabase emails a link that opens this login page again (see the "recovery" mode)
+      const redirectTo = new URL("login.html", window.location.href).href;
+      const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo });
+      if (error) throw error;
+      setAuthMessage("Хэрэв энэ имэйл бүртгэлтэй бол нууц үг сэргээх холбоос илгээгдлээ. Имэйлээ шалгана уу.", "info");
+
+    } else if (authMode === "recovery") {
+      // The reset link signs the user in temporarily so Supabase can update the password.
+      const { error } = await db.auth.updateUser({ password });
+      if (error) throw error;
+
+      // Stay on the login page instead of redirecting with the temporary recovery session.
+      // That session can trigger auth-state redirects and cause a login/dashboard loop.
+      recoveryMode = false;
+      passwordResetComplete = true;
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      $("#auth-password").value = "";
+      $("#auth-password2").value = "";
+      setAuthMode("signin");
+      setAuthMessage("Нууц үг шинэчлэгдлээ. Шинэ нууц үгээрээ нэвтэрнэ үү.", "info");
+
     } else {
+      // A deliberate sign-in should be allowed to navigate to the dashboard.
+      passwordResetComplete = false;
       const { error } = await db.auth.signInWithPassword({ email, password });
       if (error) throw error;
     }
@@ -197,13 +259,70 @@ async function handleAuthSubmit(event) {
     setAuthMessage(friendlyAuthError(error));
   } finally {
     button.disabled = false;
-    button.textContent = authMode === "signup" ? "Бүртгэл үүсгэх" : "Нэвтрэх";
+    button.textContent = AUTH_TEXT[authMode].submit;
   }
 }
 
 async function signOut() {
-  await db.auth.signOut();
+  // 1) Ask the server to end the session, but never wait more than 2 seconds for it
+  try {
+    await Promise.race([db.auth.signOut(), new Promise(resolve => setTimeout(resolve, 2000))]);
+  } catch (e) { /* ignore: step 2 still logs us out of this browser */ }
+
+  // 2) Remove the saved login from this browser by hand. This works even if step 1 got stuck.
+  forgetSavedLogin();
   window.location.replace("login.html");
+}
+
+// Deletes the login that Supabase keeps in this browser (stored under a key like "sb-xxxx-auth-token")
+function forgetSavedLogin() {
+  try {
+    Object.keys(localStorage)
+      .filter(key => key.startsWith("sb-") && key.includes("-auth-token"))
+      .forEach(key => localStorage.removeItem(key));
+  } catch (e) { /* storage not available */ }
+}
+
+// Rejects if a promise takes too long, so a page can never sit on "loading" forever
+function withTimeout(promise, ms) {
+  const timer = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("Сервер хариу өгсөнгүй. Интернэт холболтоо шалгана уу.")), ms));
+  return Promise.race([promise, timer]);
+}
+
+// Moves to another page, with a safety brake: if the app keeps bouncing between pages
+// (a "redirect loop"), stop after a few tries and explain instead of reloading forever.
+function goTo(url) {
+  if (redirecting) return;
+  let info = { count: 0, time: Date.now() };
+  try { info = JSON.parse(sessionStorage.getItem("aquatrack_redirects")) || info; } catch (e) { /* ignore */ }
+  if (Date.now() - info.time > 15000) info = { count: 0, time: Date.now() };
+  info.count += 1;
+  try { sessionStorage.setItem("aquatrack_redirects", JSON.stringify(info)); } catch (e) { /* ignore */ }
+
+  if (info.count > 4) { showRedirectLoop(url); return; }
+  redirecting = true;
+  window.location.replace(url);
+}
+
+function showRedirectLoop(url) {
+  const message = `Хуудас дахин дахин шилжээд байна (${window.location.pathname} → ${url}). ` +
+    `Supabase тохиргоо: ${supabaseConfigured ? "орсон" : "ороогүй"}. ` +
+    `Бүх файл (login.html, index.html, script.js, supabase-config.js гэх мэт) хуучин хавтастай хамт байрлаж, deploy хийгдсэн эсэхийг шалгаад, ` +
+    `хөтчийн сайтын өгөгдлийг (site data) цэвэрлэж дахин оролдоно уу.`;
+  if (PAGE === "login") setAuthMessage(message);
+  else showStartError(message);
+}
+
+// Shows a problem on the loading screen (instead of redirecting, which could loop forever)
+function showStartError(message) {
+  $("#loading-screen").innerHTML = `
+    <span class="brand-mark">${icon("alert")}</span>
+    <p style="max-width:420px;text-align:center;padding:0 16px">${esc(message)}</p>
+    <div class="quick-actions">
+      <button class="btn btn-primary" type="button" data-action="reload">Дахин оролдох</button>
+      <button class="btn btn-secondary" type="button" data-action="sign-out">Гарах</button>
+    </div>`;
 }
 
 // Called on every app page once we know someone is signed in
@@ -213,9 +332,9 @@ async function startApp(user) {
   currentUserId = user.id;
 
   try {
-    await loadData();
+    await withTimeout(loadData(), 15000);
   } catch (error) {
-    return failStart(`Мэдээлэл ачаалж чадсангүй: ${friendlyDbError(error)} schema.sql-г ажиллуулсан эсэхээ шалгана уу.`);
+    return showStartError(`Мэдээлэл ачаалж чадсангүй: ${friendlyDbError(error)} schema.sql болон migration файлуудыг ажиллуулсан эсэхээ шалгана уу.`);
   }
   if (!currentUser()) {
     // Signed in, but no profile row exists (the sign-up trigger from schema.sql is missing)
@@ -223,21 +342,26 @@ async function startApp(user) {
   }
   // Only admins may open the Users page
   if (PAGES[PAGE].adminOnly && currentUser().role !== "admin") {
-    window.location.replace("index.html");
+    goTo("index.html");
     return;
   }
 
-  $("#loading-screen").hidden = true;
-  $("#app").hidden = false;
-  renderAll();
-  applyPurifierFromUrl();
+  try {
+    renderAll();
+    applyPurifierFromUrl();
+    $("#loading-screen").hidden = true;
+    $("#app").hidden = false;
+  } catch (error) {
+    console.error(error);
+    showStartError(`Хуудсыг зурахад алдаа гарлаа: ${error.message}`);
+  }
 }
 
 // Sign out and go to the login page, which shows the message
 async function failStart(message) {
   try { sessionStorage.setItem("aquatrack_login_message", message); } catch (e) { /* ignore */ }
-  await db.auth.signOut();
-  window.location.replace("login.html");
+  forgetSavedLogin();
+  goTo("login.html");
 }
 
 /* ---------- 4. Data access layer (all Supabase queries live here) ---------- */
@@ -277,7 +401,7 @@ async function refreshData() {
   try {
     await loadData();
     if (PAGES[PAGE].adminOnly && currentUser().role !== "admin") {
-      window.location.replace("index.html");
+      goTo("index.html");
       return;
     }
     renderAll();
@@ -375,9 +499,9 @@ const getOpenRequestForPurifier = purifierId =>
 
 // Who may do what (the database enforces this too; these checks give friendly messages)
 const hasRole = (...roles) => Boolean(currentUser()) && roles.includes(currentUser().role);
-const canReplace = () => hasRole("staff", "admin");
-const canVerify = () => hasRole("verifier", "admin");
-const canAddPurifier = () => hasRole("staff", "verifier", "admin");
+const canReplace = () => hasRole("staff");
+const canVerify = () => hasRole("admin");
+const canAddPurifier = () => hasRole("staff", "admin");
 
 function roleMessage(who) {
   return `Зөвхөн ${who} энэ үйлдлийг хийх эрхтэй. Таны эрх: ${ROLE_LABELS[currentUser().role]}.`;
@@ -621,10 +745,10 @@ function renderVerification() {
   const banner = $("#verification-role-banner");
   if (canVerify()) {
     banner.className = "role-banner is-allowed";
-    banner.innerHTML = `${icon("shield")}<span>Та солилтыг зөвшөөрөх эсвэл татгалзах боломжтой (өөрийн хийсэн солилтоос бусад).</span>`;
+    banner.innerHTML = `${icon("shield")}<span>Та админ тул солилтыг зөвшөөрөх эсвэл татгалзах боломжтой.</span>`;
   } else {
     banner.className = "role-banner is-blocked";
-    banner.innerHTML = `${icon("info")}<span>Зөвхөн баталгаажуулагч болон админ зөвшөөрөх, татгалзах эрхтэй. Таны эрх: ${esc(ROLE_LABELS[currentUser().role])}.</span>`;
+    banner.innerHTML = `${icon("info")}<span>Зөвхөн админ солилтыг зөвшөөрөх, татгалзах эрхтэй. Таны эрх: ${esc(ROLE_LABELS[currentUser().role])}.</span>`;
   }
 
   const waiting = state.requests
@@ -763,7 +887,7 @@ async function handleRequestSubmit(event) {
 }
 
 function openMarkReplaced(requestId) {
-  if (!requireRole(canReplace(), roleMessage("засвар үйлчилгээний ажилтан болон админ"))) return;
+  if (!requireRole(canReplace(), roleMessage("засвар үйлчилгээний ажилтан"))) return;
   const purifier = getPurifier(getRequest(requestId).purifier_id);
 
   openDialog({
@@ -784,7 +908,7 @@ function openMarkReplaced(requestId) {
         replaced_by: currentUserId,
         replaced_at: nowIso(),
         replacement_notes: notes || null,
-        // Clear any earlier rejection so the verifier sees a fresh submission
+        // Clear any earlier rejection so the admin sees a fresh submission
         verified_by: null, verified_at: null, verification_notes: null
       });
       await refreshData();
@@ -795,18 +919,10 @@ function openMarkReplaced(requestId) {
 
 /* ---------- 9. Verification actions ---------- */
 
-// A person may not verify a replacement they performed themselves
-function isOwnReplacement(request) {
-  const isOwn = request.replaced_by === currentUserId;
-  if (isOwn) showToast("Өөрийн хийсэн солилтыг баталгаажуулах боломжгүй. Өөр баталгаажуулагчид хандана уу.", "error");
-  return isOwn;
-}
-
 function openApprove(requestId) {
-  if (!requireRole(canVerify(), roleMessage("баталгаажуулагч болон админ"))) return;
+  if (!requireRole(canVerify(), roleMessage("админ"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
-  if (isOwnReplacement(request)) return;
 
   openDialog({
     title: "Солилтыг зөвшөөрөх",
@@ -828,10 +944,9 @@ function openApprove(requestId) {
 }
 
 function openReject(requestId) {
-  if (!requireRole(canVerify(), roleMessage("баталгаажуулагч болон админ"))) return;
+  if (!requireRole(canVerify(), roleMessage("админ"))) return;
   const request = getRequest(requestId);
   const purifier = getPurifier(request.purifier_id);
-  if (isOwnReplacement(request)) return;
 
   openDialog({
     title: "Солилтоос татгалзах",
@@ -865,7 +980,7 @@ function openReject(requestId) {
 
 /* ---------- 10. Purifier, notification and user actions ---------- */
 function openAddPurifier() {
-  if (!requireRole(canAddPurifier(), roleMessage("ажилтан, баталгаажуулагч болон админ"))) return;
+  if (!requireRole(canAddPurifier(), roleMessage("засвар үйлчилгээний ажилтан болон админ"))) return;
   const facilityList = [...new Set(state.purifiers.map(p => p.facility))]
     .map(f => `<option value="${esc(f)}"></option>`).join("");
 
@@ -977,7 +1092,8 @@ function handleActionClick(event) {
     "reject":        () => openReject(id),
     "notifications": openNotifications,
     "open-menu":     () => setSidebarOpen(true),
-    "sign-out":      signOut
+    "sign-out":      signOut,
+    "reload":        () => window.location.reload()
   };
   if (actions[element.dataset.action]) actions[element.dataset.action]();
 }
@@ -1012,9 +1128,16 @@ function clearHistoryFilters() {
 
 // Each page only has some of these elements; on() skips the ones that are missing
 function bindEvents() {
+  // Back button after signing out: the browser may show a saved copy of the old page.
+  // Reloading makes the page check the login again.
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && PAGE !== "login") window.location.reload();
+  });
+
   // Login page
   on("#auth-form", "submit", handleAuthSubmit);
   on("#auth-switch-btn", "click", () => setAuthMode(authMode === "signin" ? "signup" : "signin"));
+  on("#auth-forgot-btn", "click", () => setAuthMode("forgot"));
 
   // All app pages (menu, buttons and dialog use event delegation)
   document.addEventListener("click", handleActionClick);
@@ -1046,11 +1169,36 @@ function bindEvents() {
 // app page + signed out   -> go to the login page
 function routeBySession(session) {
   if (PAGE === "login") {
-    if (session) window.location.replace("index.html");
+    if (!session) return;
+    if (recoveryMode) return;      // the reset link signed us in: stay and show the new-password form
+    if (passwordResetComplete) return; // wait for the user to sign in with the new password
+    // An app page sent us here ("?noauth") because it saw no login, yet this page sees one.
+    // That means the browser is not sharing the saved login between pages, and redirecting
+    // again would loop forever. Explain instead.
+    const sentHere = new URLSearchParams(window.location.search).has("noauth");
+    if (sentHere && !loginAttempted) {
+      setAuthMessage("Таны хөтөч нэвтрэлтийг хуудаснуудын хооронд хадгалахгүй байна. Файлыг давхар товшиж нээхийн оронд локал серверээр ажиллуулна уу: VS Code-ийн «Live Server» өргөтгөл, эсвэл хавтас дотроо терминалд «python -m http.server 8000» ажиллуулаад http://localhost:8000/login.html хаягаар орно уу.");
+      return;
+    }
+    goTo("index.html");
     return;
   }
   if (session) startApp(session.user);
-  else window.location.replace("login.html");
+  else confirmSignedOut();
+}
+
+// An app page found no login. Double-check with getSession() (an early "no session" event can be
+// wrong), then go to the login page. If we were just sent back from the login page (?noauth) and
+// this page still loaded, the login page is not being served: stop instead of looping.
+async function confirmSignedOut() {
+  const { data } = await db.auth.getSession();
+  if (data.session) { startApp(data.session.user); return; }
+
+  if (new URLSearchParams(window.location.search).has("noauth")) {
+    showStartError("Нэвтрэх хуудас (login.html) олдсонгүй эсвэл ачаалагдсангүй. login.html файл deploy хийгдсэн эсэхийг шалгана уу.");
+    return;
+  }
+  goTo("login.html?noauth=1");
 }
 
 async function init() {
@@ -1059,6 +1207,16 @@ async function init() {
 
   if (PAGE === "login") {
     setAuthMode("signin");
+
+    // Opened from a password-reset email? (the address then contains "type=recovery")
+    const hash = typeof initialUrlHash === "string" ? initialUrlHash : window.location.hash;
+    if (hash.includes("type=recovery")) {
+      recoveryMode = true;
+      setAuthMode("recovery");
+    } else if (hash.includes("error_code") || hash.includes("error=access_denied")) {
+      setAuthMode("forgot");
+      setAuthMessage("Холбоосын хугацаа дууссан эсвэл буруу байна. Шинэ холбоос авахын тулд имэйлээ дахин оруулна уу.");
+    }
     try {
       // A message left by another page (e.g. "profile not found")
       const saved = sessionStorage.getItem("aquatrack_login_message");
@@ -1068,7 +1226,7 @@ async function init() {
 
   // Stop early with a clear message if the keys have not been pasted in yet
   if (!supabaseConfigured) {
-    if (PAGE !== "login") { window.location.replace("login.html"); return; }
+    if (PAGE !== "login") { goTo("login.html"); return; }
     $("#auth-setup-notice").hidden = false;
     $("#auth-submit").disabled = true;
     return;
@@ -1077,7 +1235,14 @@ async function init() {
   // Runs on page load (saved session), sign in and sign out.
   // setTimeout avoids a known Supabase deadlock when calling the database inside this callback.
   db.auth.onAuthStateChange((event, session) => {
-    setTimeout(() => routeBySession(session), 0);
+    setTimeout(() => {
+      if (event === "PASSWORD_RECOVERY" && PAGE === "login") {
+        recoveryMode = true;
+        setAuthMode("recovery");
+        return;
+      }
+      routeBySession(session);
+    }, 0);
   });
   const { data } = await db.auth.getSession();   // backup in case the listener has not fired yet
   routeBySession(data.session);

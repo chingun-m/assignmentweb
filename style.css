@@ -558,3 +558,8 @@ select { max-width: 100%; }
    ========================================================= */
 a.nav-link, a.btn { text-decoration: none; }
 a.btn:hover { text-decoration: none; }
+
+/* =========================================================
+   11. Forgot password link (login page)
+   ========================================================= */
+.auth-forgot { margin: -6px 0 12px; text-align: right; font-size: 13px; }

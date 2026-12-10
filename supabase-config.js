@@ -17,6 +17,10 @@ const SUPABASE_ANON_KEY = "sb_publishable_bUh5neBOmbVrdX5axuepiA_EpigRSEe";
 const supabaseConfigured =
   SUPABASE_URL.startsWith("https://") && !SUPABASE_ANON_KEY.startsWith("PASTE_");
 
+// A password-reset email link opens the login page with a secret token after the "#" in the address.
+// Supabase erases it as soon as the client starts, so we keep a copy here for script.js to read.
+const initialUrlHash = window.location.hash;
+
 // `db` is the connection used everywhere else in the app.
 // (The library itself is loaded from a CDN <script> tag in index.html.)
 // The anon key is meant to be public: what each person may read or change
